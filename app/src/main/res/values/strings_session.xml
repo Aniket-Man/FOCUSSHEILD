@@ -56,8 +56,8 @@
     <string name="session_setup_blocked_apps_body">Blocks the apps and sites you selected for this session</string>
     <string name="session_setup_strict_mode">Strict mode</string>
     <string name="session_setup_strict_body">Timer and Pomodoro cannot be paused or ended early, and strict Pomodoro focus phases cannot be skipped. Breaks remain available.</string>
-    <string name="session_setup_approved_channels">YouTube Study Guard</string>
-    <string name="session_setup_approved_channels_body">AI auto-allows educational channels &amp; blocks entertainment &amp; Shorts</string>
+    <string name="session_setup_approved_channels">YouTube study channels</string>
+    <string name="session_setup_approved_channels_body">Only your approved study channels are allowed; other channels &amp; Shorts are blocked</string>
     <string name="session_setup_warning">Validation warning</string>
 
     <!-- Session setup sheet -->
@@ -189,7 +189,7 @@
     <string name="session_apps_search_desc">Search installed apps</string>
     <string name="session_apps_special">Special apps</string>
     <string name="session_apps_youtube">YouTube</string>
-    <string name="session_apps_youtube_study">Auto-Pilot AI Guard: educational allowed, Shorts blocked</string>
+    <string name="session_apps_youtube_study">Only approved study channels allowed, Shorts blocked</string>
     <string name="session_apps_browser">Browser apps</string>
     <string name="session_apps_browser_study">Block adult and manually added sites in your browser</string>
     <string name="session_apps_distracting">Distracting apps</string>

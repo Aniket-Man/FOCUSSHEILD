@@ -113,15 +113,6 @@ class FocusBlockerManager private constructor(
         val blockedIds = studyChannelRepository?.getBlockedChannelIds() ?: emptySet()
         val blockedNames = studyChannelRepository?.getBlockedChannelNames() ?: emptySet()
 
-        val isActiveSessionState = state == SessionState.RUNNING || state == SessionState.PAUSED
-        com.example.feature.youtube.ai.YouTubeAiStudyClassifier.syncActiveSessionId(
-            if (isActiveSessionState) session?.id else null
-        )
-
-        if (state == SessionState.RUNNING && (session?.isStudyChannelsEnabled ?: true)) {
-            com.example.feature.youtube.ai.YouTubeAiStudyClassifier.warmUpModel()
-        }
-
         // Session choices are the source of truth for its one-time shield, so a just-started
         // session can block immediately without waiting for Room/Flow propagation. Permanent
         // blocks and active usage limits remain additive.

@@ -24,9 +24,7 @@ data class YouTubeBlockDecision(
     val matchedKeyword: String? = null,
     val isShorts: Boolean = false,
     val isAdPlaying: Boolean = false,
-    val needsExitFullScreenForVerification: Boolean = false,
-    val aiCategory: String? = null,
-    val latencyMs: Long? = null
+    val needsExitFullScreenForVerification: Boolean = false
 ) {
     companion object {
         val ALLOW_NAVIGATION = YouTubeBlockDecision(
@@ -53,43 +51,15 @@ data class YouTubeBlockDecision(
             isAdPlaying = isAdPlaying
         )
 
-        fun approvedByAi(
+        fun blockedChannel(
             channel: String?,
-            title: String?,
-            reason: String,
-            category: String? = null,
-            latencyMs: Long? = null,
-            isAdPlaying: Boolean = false
-        ): YouTubeBlockDecision = YouTubeBlockDecision(
-            verdict = YouTubeBlockVerdict.ALLOW,
-            reason = reason,
-            detectedTitle = title,
-            detectedChannel = channel,
-            isAdPlaying = isAdPlaying,
-            aiCategory = category,
-            latencyMs = latencyMs
-        )
-
-        fun blockedByAi(
-            channel: String?,
-            title: String?,
-            reason: String,
-            category: String? = null,
-            latencyMs: Long? = null,
-            matchedKeyword: String? = null
+            title: String? = null,
+            reason: String? = null,
+            keyword: String? = null
         ): YouTubeBlockDecision = YouTubeBlockDecision(
             verdict = YouTubeBlockVerdict.BLOCK_UNAPPROVED_CHANNEL,
-            reason = reason,
+            reason = reason ?: keyword?.let { "Matched block keyword: $it" } ?: "Channel not on approved list",
             detectedTitle = title,
-            detectedChannel = channel,
-            matchedKeyword = matchedKeyword,
-            aiCategory = category,
-            latencyMs = latencyMs
-        )
-
-        fun blockedChannel(channel: String?, keyword: String? = null): YouTubeBlockDecision = YouTubeBlockDecision(
-            verdict = YouTubeBlockVerdict.BLOCK_UNAPPROVED_CHANNEL,
-            reason = keyword?.let { "Matched block keyword: $it" } ?: "Channel not on approved list",
             detectedChannel = channel,
             matchedKeyword = keyword
         )

@@ -75,29 +75,6 @@ object FocusDisplayOverlayNotificationManager {
     }
 
     /**
-     * Show compact bottom HUD when Auto-Pilot AI Study Guard blocks a non-study video.
-     */
-    fun showAiVideoBlockedHud(
-        context: Context,
-        channelName: String,
-        reason: String,
-        latencyMs: Long? = null,
-        onAllowAnyway: (() -> Unit)? = null
-    ) {
-        val speedBadge = if (latencyMs != null && latencyMs >= 0L) " (${latencyMs}ms)" else ""
-        val cleanReason = reason.trim().ifBlank { "$channelName blocked as entertainment." }
-        showHud(
-            context = context,
-            title = "AI Study Guard Blocked$speedBadge",
-            message = cleanReason,
-            accentColor = Color.parseColor("#8B5CF6"),
-            durationMs = if (onAllowAnyway != null) 4500L else 2800L,
-            actionLabel = if (onAllowAnyway != null) "Allow Anyway" else null,
-            onActionClick = onAllowAnyway
-        )
-    }
-
-    /**
      * Show compact bottom HUD when an adult website is blocked.
      */
     fun showAdultSiteBlockedHud(context: Context, domain: String) {

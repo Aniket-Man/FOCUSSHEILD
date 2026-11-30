@@ -365,4 +365,44 @@ class YouTubeFullScreenApprovalTest {
             autoExitDecision.needsExitFullScreenForVerification
         )
     }
+
+    @Test
+    fun testUnapprovedChannelWithEducationalTitleIsBlockedImmediately() {
+        val portraitUnapproved = buildPortraitApprovedWatchTree(
+            title = "Calculus Integration Complete Lecture",
+            handle = "@RandomMathChannel",
+            channelName = "Random Math Channel"
+        )
+        val decision = YouTubeContentBlockEngine.evaluate(
+            rootNode = portraitUnapproved,
+            event = null,
+            approvedChannelIds = approvedIds,
+            approvedChannelNames = approvedNames,
+            blockUnknownContent = true,
+            currentTime = 70_000L
+        )
+        assertEquals(YouTubeBlockVerdict.BLOCK_UNAPPROVED_CHANNEL, decision.verdict)
+        assertEquals("Random Math Channel", decision.detectedChannel)
+    }
+
+    @Test
+    fun testExplicitlyBlockedChannelOverridesApprovedList() {
+        val portraitChannel = buildPortraitApprovedWatchTree(
+            title = "Organic Chemistry Notes",
+            handle = "@PW-JEEWallah",
+            channelName = "PW - JEE Wallah"
+        )
+        val decision = YouTubeContentBlockEngine.evaluate(
+            rootNode = portraitChannel,
+            event = null,
+            approvedChannelIds = approvedIds,
+            approvedChannelNames = approvedNames,
+            blockUnknownContent = true,
+            currentTime = 80_000L,
+            blockedChannelIds = setOf("@pw-jeewallah"),
+            blockedChannelNames = setOf("PW - JEE Wallah")
+        )
+        assertEquals(YouTubeBlockVerdict.BLOCK_UNAPPROVED_CHANNEL, decision.verdict)
+        assertEquals("PW - JEE Wallah", decision.detectedChannel)
+    }
 }

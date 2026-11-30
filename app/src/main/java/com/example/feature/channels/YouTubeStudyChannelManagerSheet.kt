@@ -27,7 +27,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Search
@@ -69,6 +71,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -151,6 +154,7 @@ fun getChannelSubscriberDisplay(channelName: String, channelId: String): String 
 @Composable
 fun YouTubeStudyChannelManagerSheet(
     onDismiss: () -> Unit,
+    initialIsApproved: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
@@ -184,7 +188,8 @@ fun YouTubeStudyChannelManagerSheet(
         modifier = modifier
     ) {
         YouTubeStudyChannelContent(
-            onDismiss = handleDismiss
+            onDismiss = handleDismiss,
+            initialIsApproved = initialIsApproved
         )
     }
 }
@@ -192,6 +197,7 @@ fun YouTubeStudyChannelManagerSheet(
 @Composable
 fun YouTubeStudyChannelContent(
     onDismiss: () -> Unit,
+    initialIsApproved: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -206,8 +212,10 @@ fun YouTubeStudyChannelContent(
     val doneBtnText = FocusColors.OverlayBackground
 
     val repo = try { FocusShieldApp.instance.studyChannelRepository } catch (e: Exception) { null }
-    val approvedChannelsState = repo?.allChannels?.collectAsState(initial = emptyList())
-    val existingChannels = (approvedChannelsState?.value ?: emptyList()).filter { it.isApproved }
+    val allChannelsState = repo?.allChannels?.collectAsState(initial = emptyList())
+    var isAllowMode by remember(initialIsApproved) { mutableStateOf(initialIsApproved) }
+    val allSavedChannels = allChannelsState?.value ?: emptyList()
+    val existingChannels = allSavedChannels.filter { it.isApproved == isAllowMode }
 
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<YouTubeChannelSearchResult>>(emptyList()) }
@@ -227,9 +235,28 @@ fun YouTubeStudyChannelContent(
         feedback = message
     }
 
-    fun addChannel(name: String, handle: String, avatar: String = "", clearSearch: Boolean = false) {
-        if (handle in addingChannels) return
-        addingChannels = addingChannels + handle
+    fun deriveManualDisplayName(rawInput: String): String {
+        val trimmed = rawInput.trim()
+        return when {
+            trimmed.contains("/@") -> trimmed.substringAfter("/@").substringBefore("/").substringBefore("?").trim().ifBlank { trimmed }
+            trimmed.contains("/c/") -> trimmed.substringAfter("/c/").substringBefore("/").substringBefore("?").trim().ifBlank { trimmed }
+            trimmed.contains("/user/") -> trimmed.substringAfter("/user/").substringBefore("/").substringBefore("?").trim().ifBlank { trimmed }
+            trimmed.contains("/channel/") -> trimmed.substringAfter("/channel/").substringBefore("/").substringBefore("?").trim().ifBlank { trimmed }
+            trimmed.startsWith("@") -> trimmed.removePrefix("@").trim().ifBlank { trimmed }
+            else -> trimmed
+        }
+    }
+
+    fun saveChannel(
+        name: String,
+        handle: String,
+        avatar: String = "",
+        approve: Boolean = isAllowMode,
+        clearSearch: Boolean = false
+    ) {
+        val key = "${approve}_${handle.ifBlank { name }}"
+        if (key in addingChannels) return
+        addingChannels = addingChannels + key
         coroutineScope.launch {
             try {
                 val channelRepo = repo
@@ -237,9 +264,19 @@ fun YouTubeStudyChannelContent(
                     report(context.getString(R.string.channel_repository_error), true)
                     return@launch
                 }
-                val result = channelRepo.addChannel(name, handle, isApproved = true, thumbnailUrl = avatar)
+                val result = channelRepo.addChannel(
+                    channelName = name,
+                    channelUrl = handle,
+                    isApproved = approve,
+                    thumbnailUrl = avatar
+                )
                 if (result.isSuccess) {
-                    report(context.getString(R.string.channel_added_message, name))
+                    report(
+                        context.getString(
+                            if (approve) R.string.channel_added_message else R.string.channel_blocked_message,
+                            name
+                        )
+                    )
                     if (clearSearch) searchQuery = ""
                     focusManager.clearFocus()
                     keyboardController?.hide()
@@ -249,10 +286,10 @@ fun YouTubeStudyChannelContent(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                android.util.Log.e("StudyChannels", "Unable to add study channel", error)
+                android.util.Log.e("StudyChannels", "Unable to save YouTube channel", error)
                 report(context.getString(R.string.channel_add_error), true)
             } finally {
-                addingChannels = addingChannels - handle
+                addingChannels = addingChannels - key
             }
         }
     }
@@ -348,15 +385,87 @@ fun YouTubeStudyChannelContent(
                     text = stringResource(R.string.channel_sheet_title),
                     color = textPrimary,
                     style = MaterialTheme.typography.headlineLarge,
-                    modifier = Modifier.padding(bottom = FocusSpacing.base).semantics { heading() }
+                    modifier = Modifier.padding(bottom = FocusSpacing.md).semantics { heading() }
                 )
+            }
+
+            // Allow / Block mode selector
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = FocusSpacing.md)
+                        .clip(FocusShapes.medium)
+                        .background(FocusColors.OverlaySurface)
+                        .border(1.dp, FocusColors.OverlayBorder, FocusShapes.medium)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isAllowMode) FocusColors.EmeraldLight else Color.Transparent)
+                            .clickable(role = Role.Tab) { isAllowMode = true }
+                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                            .testTag("sheet_mode_allow_tab")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = if (isAllowMode) FocusColors.EmeraldText else textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.channel_mode_allow),
+                            color = if (isAllowMode) FocusColors.EmeraldText else textSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = if (isAllowMode) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (!isAllowMode) FocusColors.BlockedLight else Color.Transparent)
+                            .clickable(role = Role.Tab) { isAllowMode = false }
+                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                            .testTag("sheet_mode_block_tab")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Block,
+                            contentDescription = null,
+                            tint = if (!isAllowMode) FocusColors.BlockedText else textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.channel_mode_block),
+                            color = if (!isAllowMode) FocusColors.BlockedText else textSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = if (!isAllowMode) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
             item {
                 FocusStatusMessage(feedback, isError = feedbackIsError, onDismiss = { feedback = null })
             }
 
-            // Search bar
+            // Search / Manual entry bar
             item {
                 FocusSearchField(
                     value = searchQuery,
@@ -369,10 +478,10 @@ fun YouTubeStudyChannelContent(
                 )
             }
 
-            item { Spacer(modifier = Modifier.height(28.dp)) }
+            item { Spacer(modifier = Modifier.height(20.dp)) }
 
             if (searchQuery.isBlank()) {
-                // "Your Study Mode Channels" Header
+                // Saved channels header
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -380,7 +489,9 @@ fun YouTubeStudyChannelContent(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = stringResource(R.string.channel_list_title),
+                            text = stringResource(
+                                if (isAllowMode) R.string.channel_list_title else R.string.channel_blocked_list_title
+                            ),
                             color = textPrimary,
                             style = MaterialTheme.typography.titleLarge,
                             modifier = Modifier.weight(1f).semantics { heading() }
@@ -397,7 +508,9 @@ fun YouTubeStudyChannelContent(
                 if (existingChannels.isEmpty()) {
                     item {
                         Text(
-                            text = stringResource(R.string.channel_list_empty),
+                            text = stringResource(
+                                if (isAllowMode) R.string.channel_list_empty else R.string.channel_blocked_list_empty
+                            ),
                             color = textSecondary,
                             fontSize = 14.sp,
                             modifier = Modifier.padding(bottom = 12.dp)
@@ -413,34 +526,114 @@ fun YouTubeStudyChannelContent(
                     }
                 }
 
-                // "Suggested for you" Header
-                item {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = stringResource(R.string.channel_suggested_title),
-                        color = textPrimary,
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.padding(bottom = 14.dp).semantics { heading() }
-                    )
-                }
-
-                items(suggestedChannels, key = { "suggested_" + it.channelId + "_" + it.handle }) { channelResult ->
-                    val isAlreadyApproved = existingChannels.any {
-                        it.channelId.equals(channelResult.handle, ignoreCase = true) ||
-                            it.channelId.equals(channelResult.channelId, ignoreCase = true) ||
-                            it.channelName.equals(channelResult.channelName, ignoreCase = true)
+                if (isAllowMode) {
+                    // "Suggested study channels" Header
+                    item {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = stringResource(R.string.channel_suggested_title),
+                            color = textPrimary,
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.padding(bottom = 14.dp).semantics { heading() }
+                        )
                     }
 
-                    YouTubeChannelCard(
-                        channel = channelResult,
-                        isApproved = isAlreadyApproved,
-                        isAdding = channelResult.handle.ifBlank { channelResult.channelId } in addingChannels,
-                        onAdd = { addChannel(channelResult.channelName, channelResult.handle.ifBlank { channelResult.channelId }, channelResult.avatarUrl) },
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    )
+                    items(suggestedChannels, key = { "suggested_" + it.channelId + "_" + it.handle }) { channelResult ->
+                        val isAlreadyInList = existingChannels.any {
+                            it.channelId.equals(channelResult.handle, ignoreCase = true) ||
+                                it.channelId.equals(channelResult.channelId, ignoreCase = true) ||
+                                it.channelName.equals(channelResult.channelName, ignoreCase = true)
+                        }
+                        val handleOrId = channelResult.handle.ifBlank { channelResult.channelId }
+                        val addKey = "true_${handleOrId.ifBlank { channelResult.channelName }}"
+
+                        YouTubeChannelCard(
+                            channel = channelResult,
+                            isAlreadySaved = isAlreadyInList,
+                            isAllowMode = true,
+                            isAdding = addKey in addingChannels,
+                            onAdd = {
+                                saveChannel(
+                                    name = channelResult.channelName,
+                                    handle = handleOrId,
+                                    avatar = channelResult.avatarUrl,
+                                    approve = true
+                                )
+                            },
+                            modifier = Modifier.padding(bottom = 12.dp)
+                        )
+                    }
                 }
             } else {
-                // Actively searching
+                // Quick manual entry card so user can always add/block any channel name, @handle, or URL immediately
+                item(key = "manual_add_card") {
+                    val entered = searchQuery.trim()
+                    val displayName = deriveManualDisplayName(entered)
+                    val manualKey = "${isAllowMode}_$entered"
+                    Surface(
+                        color = FocusColors.OverlaySurface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isAllowMode) FocusColors.Primary.copy(alpha = 0.35f)
+                            else FocusColors.BlockedText.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 16.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.channel_manual_hint),
+                                color = textSecondary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Button(
+                                onClick = {
+                                    if (entered.isNotBlank()) {
+                                        saveChannel(
+                                            name = displayName,
+                                            handle = entered,
+                                            approve = isAllowMode,
+                                            clearSearch = true
+                                        )
+                                    }
+                                },
+                                enabled = entered.isNotBlank() && manualKey !in addingChannels,
+                                shape = FocusShapes.pill,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isAllowMode) FocusColors.Primary else FocusColors.BlockedText,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("manual_save_channel_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isAllowMode) Icons.Rounded.Add else Icons.Rounded.Block,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (isAllowMode) R.string.channel_add_manual_allow else R.string.channel_add_manual_block,
+                                        displayName
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Actively searching online/catalog
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -461,7 +654,7 @@ fun YouTubeStudyChannelContent(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 32.dp),
+                                .padding(vertical = 24.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -481,59 +674,36 @@ fun YouTubeStudyChannelContent(
                     }
                 } else if (!isSearching && searchResults.isEmpty()) {
                     item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = stringResource(R.string.channel_no_results, searchQuery),
-                                    color = textSecondary,
-                                    fontSize = 14.sp
-                                )
-                                Spacer(modifier = Modifier.height(14.dp))
-                                Text(stringResource(R.string.channel_unverified_hint), color = textSecondary, style = MaterialTheme.typography.bodySmall)
-                                Button(
-                                    onClick = {
-                                        val entered = searchQuery.trim()
-                                        val exactHandle = entered.startsWith("@") && entered.length > 1 && entered.none { it.isWhitespace() || it == '/' }
-                                        val channelUrl = runCatching {
-                                            val uri = java.net.URI(entered)
-                                            uri.scheme in listOf("http", "https") && uri.host in listOf("youtube.com", "www.youtube.com", "m.youtube.com") &&
-                                                listOf("/@", "/channel/", "/c/", "/user/").any { uri.path?.startsWith(it) == true }
-                                        }.getOrDefault(false)
-                                        if (exactHandle || channelUrl) {
-                                            addChannel(entered.removePrefix("@"), entered, clearSearch = true)
-                                        } else {
-                                            report(context.getString(R.string.channel_handle_error), true)
-                                        }
-                                    },
-                                    enabled = searchQuery.trim() !in addingChannels,
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.channel_add_unverified),
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-                            }
-                        }
+                        Text(
+                            text = stringResource(R.string.channel_no_results, searchQuery),
+                            color = textSecondary,
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
                     }
                 } else {
                     items(searchResults, key = { "search_" + it.channelId + "_" + it.handle }) { channelResult ->
-                        val isAlreadyApproved = existingChannels.any {
+                        val isAlreadyInList = existingChannels.any {
                             it.channelId.equals(channelResult.handle, ignoreCase = true) ||
                                 it.channelId.equals(channelResult.channelId, ignoreCase = true) ||
                                 it.channelName.equals(channelResult.channelName, ignoreCase = true)
                         }
+                        val handleOrId = channelResult.handle.ifBlank { channelResult.channelId }
+                        val addKey = "${isAllowMode}_${handleOrId.ifBlank { channelResult.channelName }}"
 
                         YouTubeChannelCard(
                             channel = channelResult,
-                            isApproved = isAlreadyApproved,
-                            isAdding = channelResult.handle.ifBlank { channelResult.channelId } in addingChannels,
-                            onAdd = { addChannel(channelResult.channelName, channelResult.handle.ifBlank { channelResult.channelId }, channelResult.avatarUrl) },
+                            isAlreadySaved = isAlreadyInList,
+                            isAllowMode = isAllowMode,
+                            isAdding = addKey in addingChannels,
+                            onAdd = {
+                                saveChannel(
+                                    name = channelResult.channelName,
+                                    handle = handleOrId,
+                                    avatar = channelResult.avatarUrl,
+                                    approve = isAllowMode
+                                )
+                            },
                             modifier = Modifier.padding(bottom = 12.dp)
                         )
                     }
@@ -624,16 +794,20 @@ fun YouTubeStudyChannelContent(
 @Composable
 fun YouTubeChannelCard(
     channel: YouTubeChannelSearchResult,
-    isApproved: Boolean,
+    isAlreadySaved: Boolean,
     onAdd: () -> Unit,
     modifier: Modifier = Modifier,
+    isAllowMode: Boolean = true,
     isAdding: Boolean = false
 ) {
     val cardBg = FocusColors.OverlaySurface
     val dashedBorderColor = FocusColors.OverlayBorder
     val textPrimary = FocusColors.OverlayTextPrimary
     val textSecondary = FocusColors.OverlayTextSecondary
-    val addLabel = stringResource(R.string.channel_add_named, channel.channelName)
+    val actionDesc = stringResource(
+        if (isAllowMode) R.string.channel_add_named else R.string.channel_block_named,
+        channel.channelName
+    )
 
     Box(
         modifier = modifier
@@ -650,77 +824,94 @@ fun YouTubeChannelCard(
             .padding(horizontal = 16.dp, vertical = 13.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(FocusSpacing.md)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            StudyChannelAvatar(
-                name = channel.channelName,
-                handle = channel.handle,
-                thumbnailUrl = channel.avatarUrl,
-                size = 50.dp
-            )
-
-            Spacer(modifier = Modifier.width(14.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = channel.channelName,
-                    color = textPrimary,
-                    style = MaterialTheme.typography.titleMedium
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StudyChannelAvatar(
+                    name = channel.channelName,
+                    handle = channel.handle,
+                    thumbnailUrl = channel.avatarUrl,
+                    size = 50.dp
                 )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = channel.subscriberCount.ifBlank { channel.handle },
-                    color = textSecondary,
-                    style = MaterialTheme.typography.bodySmall
-                )
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = channel.channelName,
+                        color = textPrimary,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = channel.subscriberCount.ifBlank { channel.handle },
+                        color = textSecondary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
 
-        }
-
-            if (!isApproved) {
+            if (!isAlreadySaved) {
                 Button(
                     onClick = onAdd,
                     enabled = !isAdding,
                     shape = FocusShapes.pill,
+                    colors = if (isAllowMode) {
+                        ButtonDefaults.buttonColors()
+                    } else {
+                        ButtonDefaults.buttonColors(
+                            containerColor = FocusColors.BlockedText,
+                            contentColor = Color.White
+                        )
+                    },
                     modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)
-                        .semantics { contentDescription = addLabel }
+                        .semantics { contentDescription = actionDesc }
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = stringResource(if (isAdding) R.string.channel_adding else R.string.channel_add_action),
+                            text = stringResource(
+                                when {
+                                    isAdding -> R.string.channel_adding
+                                    isAllowMode -> R.string.channel_add_action
+                                    else -> R.string.channel_block_action
+                                }
+                            ),
                             style = MaterialTheme.typography.labelLarge
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            imageVector = if (isAllowMode) Icons.Rounded.Add else Icons.Rounded.Block,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             } else {
+                val badgeBg = if (isAllowMode) FocusColors.EmeraldLight else FocusColors.BlockedLight
+                val badgeFg = if (isAllowMode) FocusColors.EmeraldText else FocusColors.BlockedText
                 Box(
                     modifier = Modifier
                         .heightIn(min = 36.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(FocusColors.EmeraldLight)
+                        .background(badgeBg)
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                         .align(Alignment.End),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = stringResource(R.string.channel_added_status),
-                            color = FocusColors.EmeraldText,
+                            text = stringResource(
+                                if (isAllowMode) R.string.channel_added_status else R.string.channel_blocked_status
+                            ),
+                            color = badgeFg,
                             style = MaterialTheme.typography.labelMedium
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Icon(
-                            imageVector = Icons.Rounded.Check,
+                            imageVector = if (isAllowMode) Icons.Rounded.Check else Icons.Rounded.Block,
                             contentDescription = null,
-                            tint = FocusColors.EmeraldText,
+                            tint = badgeFg,
                             modifier = Modifier.size(15.dp)
                         )
                     }

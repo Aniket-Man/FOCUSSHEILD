@@ -29,7 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
@@ -37,7 +36,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartDisplay
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -136,7 +134,7 @@ fun StudyChannelsScreen(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "YouTube Study Guard",
+                            text = "YouTube Study Channels",
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = FocusColors.TextPrimary
@@ -146,7 +144,7 @@ fun StudyChannelsScreen(
                             modifier = Modifier.semantics { heading() }
                         )
                         Text(
-                            text = "Auto-Pilot Channel Memory",
+                            text = "Manual Allowed & Blocked Lists",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = FocusColors.TextSecondary
                             ),
@@ -173,8 +171,12 @@ fun StudyChannelsScreen(
         },
         floatingActionButton = {
             FloatingActionButton(
-                onClick = { viewModel.showAddDialog() },
-                containerColor = FocusColors.Primary,
+                onClick = { viewModel.showAddDialog(uiState.selectedTab) },
+                containerColor = if (uiState.selectedTab == StudyChannelTab.ALLOWED) {
+                    FocusColors.Primary
+                } else {
+                    FocusColors.BlockedText
+                },
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 shape = CircleShape,
                 modifier = Modifier
@@ -183,7 +185,11 @@ fun StudyChannelsScreen(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
-                    contentDescription = "Add Study Channel"
+                    contentDescription = if (uiState.selectedTab == StudyChannelTab.ALLOWED) {
+                        "Add Study Channel"
+                    } else {
+                        "Add Blocked Channel"
+                    }
                 )
             }
         },
@@ -209,10 +215,11 @@ fun StudyChannelsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item(key = "hero_card") {
-                    AutoPilotGuardHeroCard(
+                    ManualChannelsHeroCard(
                         allowedCount = uiState.totalAllowedCount,
                         blockedCount = uiState.totalBlockedCount,
-                        savedPercent = uiState.aiCallsSavedPercent
+                        onAddAllowedClick = { viewModel.showAddDialog(StudyChannelTab.ALLOWED) },
+                        onAddBlockedClick = { viewModel.showAddDialog(StudyChannelTab.BLOCKED) }
                     )
                 }
 
@@ -227,9 +234,9 @@ fun StudyChannelsScreen(
 
                 item(key = "search_bar") {
                     val searchPlaceholder = if (uiState.selectedTab == StudyChannelTab.ALLOWED) {
-                        "Search allowed channels..."
+                        "Filter allowed channels..."
                     } else {
-                        "Search blocked channels..."
+                        "Filter blocked channels..."
                     }
                     OutlinedTextField(
                         value = uiState.searchQuery,
@@ -283,12 +290,12 @@ fun StudyChannelsScreen(
                         ChannelEmptyStateCard(
                             selectedTab = uiState.selectedTab,
                             searchQuery = uiState.searchQuery,
-                            onBrowsePacksClick = { viewModel.showAddDialog() }
+                            onAddClick = { viewModel.showAddDialog(uiState.selectedTab) }
                         )
                     }
                 } else {
                     items(displayed, key = { it.id }) { channel ->
-                        SmartChannelItemCard(
+                        ChannelItemCard(
                             channel = channel,
                             onToggleApproval = { viewModel.toggleApproval(channel) },
                             onDelete = { viewModel.deleteChannel(channel) }
@@ -301,16 +308,18 @@ fun StudyChannelsScreen(
 
     if (uiState.isAddDialogVisible) {
         YouTubeStudyChannelManagerSheet(
+            initialIsApproved = uiState.addDialogTargetTab == StudyChannelTab.ALLOWED,
             onDismiss = { viewModel.dismissAddDialog() }
         )
     }
 }
 
 @Composable
-private fun AutoPilotGuardHeroCard(
+private fun ManualChannelsHeroCard(
     allowedCount: Int,
     blockedCount: Int,
-    savedPercent: Int
+    onAddAllowedClick: () -> Unit,
+    onAddBlockedClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -349,7 +358,7 @@ private fun AutoPilotGuardHeroCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "AUTO-PILOT ACTIVE",
+                        text = "MANUAL STUDY MODE",
                         color = FocusColors.HeroOnColor,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -365,14 +374,14 @@ private fun AutoPilotGuardHeroCard(
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        imageVector = Icons.Rounded.Shield,
                         contentDescription = null,
-                        tint = Color(0xFFFDE68A),
+                        tint = Color(0xFF93C5FD),
                         modifier = Modifier.size(13.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "0ms Memory",
+                        text = "Channel Rules",
                         color = FocusColors.HeroOnColor,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
@@ -382,14 +391,14 @@ private fun AutoPilotGuardHeroCard(
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Watch lectures freely. Distractions stay out.",
+                    text = "You control which channels can play.",
                     style = MaterialTheme.typography.titleMedium.copy(
                         color = FocusColors.HeroOnColor,
                         fontWeight = FontWeight.Bold
                     )
                 )
                 Text(
-                    text = "AI verifies unseen channels once and saves them locally—repeat visits use 0 AI credits. Shorts always stay blocked.",
+                    text = "Only your approved study channels can play during focus sessions. All other channels, blocked channels, and Shorts stay blocked.",
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = FocusColors.HeroOnColorMuted.copy(alpha = 0.9f),
                         lineHeight = 17.sp
@@ -411,13 +420,66 @@ private fun AutoPilotGuardHeroCard(
                     value = blockedCount.toString(),
                     modifier = Modifier.weight(1f)
                 )
-                HeroStatPill(
-                    label = "AI Saved",
-                    value = "$savedPercent%",
-                    modifier = Modifier.weight(1f)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HeroActionButton(
+                    label = "Allow Channel",
+                    icon = Icons.Rounded.Add,
+                    onClick = onAddAllowedClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("hero_add_allowed_channel_button")
+                )
+                HeroActionButton(
+                    label = "Block Channel",
+                    icon = Icons.Rounded.Block,
+                    onClick = onAddBlockedClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("hero_add_blocked_channel_button")
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun HeroActionButton(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(FocusShapes.medium)
+            .background(Color.White.copy(alpha = 0.2f))
+            .border(1.dp, Color.White.copy(alpha = 0.24f), FocusShapes.medium)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = FocusColors.HeroOnColor,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            color = FocusColors.HeroOnColor,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -536,7 +598,7 @@ private fun SegmentTabButton(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SmartChannelItemCard(
+private fun ChannelItemCard(
     channel: StudyChannelEntity,
     onToggleApproval: () -> Unit,
     onDelete: () -> Unit,
@@ -635,43 +697,11 @@ private fun SmartChannelItemCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (channel.verifiedByAi) {
-                        ChannelBadgeChip(
-                            text = "AI Auto",
-                            icon = Icons.Rounded.AutoAwesome,
-                            containerColor = FocusColors.PrimaryContainer,
-                            contentColor = FocusColors.OnPrimaryContainer
-                        )
-                    } else {
-                        ChannelBadgeChip(
-                            text = "Manual",
-                            icon = Icons.Rounded.Tune,
-                            containerColor = FocusColors.SurfaceSubtle,
-                            contentColor = FocusColors.TextSecondary
-                        )
-                    }
-
-                    val categoryLabel = formatCategoryLabel(channel.category, channel.isApproved)
-                    if (categoryLabel != null) {
-                        ChannelBadgeChip(
-                            text = categoryLabel,
-                            icon = null,
-                            containerColor = if (channel.isApproved) FocusColors.EmeraldLight else FocusColors.BlockedLight,
-                            contentColor = if (channel.isApproved) FocusColors.EmeraldText else FocusColors.BlockedText
-                        )
-                    }
-                }
-
-                if (channel.aiReason.isNotBlank()) {
-                    Text(
-                        text = channel.aiReason,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            color = FocusColors.TextMuted,
-                            fontSize = 11.5.sp,
-                            lineHeight = 15.sp
-                        ),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                    ChannelBadgeChip(
+                        text = if (channel.isApproved) "Allowed" else "Blocked",
+                        icon = if (channel.isApproved) Icons.Rounded.CheckCircle else Icons.Rounded.Block,
+                        containerColor = if (channel.isApproved) FocusColors.EmeraldLight else FocusColors.BlockedLight,
+                        contentColor = if (channel.isApproved) FocusColors.EmeraldText else FocusColors.BlockedText
                     )
                 }
             }
@@ -737,7 +767,7 @@ private fun ChannelBadgeChip(
 private fun ChannelEmptyStateCard(
     selectedTab: StudyChannelTab,
     searchQuery: String,
-    onBrowsePacksClick: () -> Unit
+    onAddClick: () -> Unit
 ) {
     Surface(
         color = FocusColors.Surface,
@@ -759,17 +789,17 @@ private fun ChannelEmptyStateCard(
                     .clip(CircleShape)
                     .background(
                         if (selectedTab == StudyChannelTab.ALLOWED) FocusColors.PrimaryContainer
-                        else FocusColors.SurfaceSubtle
+                        else FocusColors.BlockedLight
                     )
             ) {
                 Icon(
                     imageVector = if (selectedTab == StudyChannelTab.ALLOWED) {
                         Icons.Rounded.SmartDisplay
                     } else {
-                        Icons.Rounded.Shield
+                        Icons.Rounded.Block
                     },
                     contentDescription = null,
-                    tint = if (selectedTab == StudyChannelTab.ALLOWED) FocusColors.Primary else FocusColors.TextSecondary,
+                    tint = if (selectedTab == StudyChannelTab.ALLOWED) FocusColors.Primary else FocusColors.BlockedText,
                     modifier = Modifier.size(28.dp)
                 )
             }
@@ -778,13 +808,13 @@ private fun ChannelEmptyStateCard(
 
             val titleText = when {
                 searchQuery.isNotBlank() -> "No channels match \"$searchQuery\""
-                selectedTab == StudyChannelTab.ALLOWED -> "No educational channels learned yet"
-                else -> "No blocked entertainment channels yet"
+                selectedTab == StudyChannelTab.ALLOWED -> "No study channels added yet"
+                else -> "No blocked channels added yet"
             }
             val bodyText = when {
-                searchQuery.isNotBlank() -> "Try a different channel name or @handle, or tap + to add a new study channel."
-                selectedTab == StudyChannelTab.ALLOWED -> "Start studying on YouTube—AI auto-learns study channels on your first visit—or add channels manually below."
-                else -> "When AI blocks an entertainment, gaming, or vlog channel during a focus session, it appears here automatically."
+                searchQuery.isNotBlank() -> "Try a different name or @handle, or tap + to add a new channel."
+                selectedTab == StudyChannelTab.ALLOWED -> "Add the YouTube study channels you want to watch during focus sessions. All other channels will be blocked."
+                else -> "Unlisted channels are already blocked in Study Mode. You can also add specific distraction channels here to keep them explicitly blocked."
             }
 
             Text(
@@ -805,46 +835,49 @@ private fun ChannelEmptyStateCard(
                 textAlign = TextAlign.Center
             )
 
-            if (selectedTab == StudyChannelTab.ALLOWED && searchQuery.isBlank()) {
+            if (searchQuery.isBlank()) {
                 Spacer(modifier = Modifier.height(18.dp))
                 Button(
-                    onClick = onBrowsePacksClick,
+                    onClick = onAddClick,
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = FocusColors.Primary,
+                        containerColor = if (selectedTab == StudyChannelTab.ALLOWED) {
+                            FocusColors.Primary
+                        } else {
+                            FocusColors.BlockedText
+                        },
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(
+                            if (selectedTab == StudyChannelTab.ALLOWED) {
+                                "empty_add_allowed_channel_button"
+                            } else {
+                                "empty_add_blocked_channel_button"
+                            }
+                        )
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Add,
+                        imageVector = if (selectedTab == StudyChannelTab.ALLOWED) {
+                            Icons.Rounded.Add
+                        } else {
+                            Icons.Rounded.Block
+                        },
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Browse Study Packs",
+                        text = if (selectedTab == StudyChannelTab.ALLOWED) {
+                            "Add Study Channel"
+                        } else {
+                            "Add Blocked Channel"
+                        },
                         fontWeight = FontWeight.SemiBold
                     )
                 }
             }
         }
-    }
-}
-
-private fun formatCategoryLabel(rawCategory: String, isApproved: Boolean): String? {
-    val clean = rawCategory.trim().uppercase(Locale.ROOT)
-    if (clean.isBlank()) return null
-    return when (clean) {
-        "STUDY", "SUBJECT_MATCH", "EDUCATIONAL" -> "Educational"
-        "ENTERTAINMENT" -> "Entertainment"
-        "GAMING" -> "Gaming"
-        "MUSIC" -> "Music"
-        "VLOG" -> "Vlog"
-        "DISTRACTION" -> "Distraction"
-        "CHANNEL_RULE" -> if (isApproved) "Educational" else "Entertainment"
-        else -> clean.lowercase(Locale.ROOT)
-            .split("_")
-            .joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
     }
 }
