@@ -167,8 +167,8 @@ class SplitScreenBlockerEngine private constructor() {
                 val coversMostScreen = combinedArea >= (displayArea * 0.55f)
 
                 if (isSplitLayout && coversMostScreen) {
-                    val pkg1 = try { appWindows[i].root?.packageName?.toString() ?: "" } catch (_: Exception) { "" }
-                    val pkg2 = try { appWindows[j].root?.packageName?.toString() ?: "" } catch (_: Exception) { "" }
+                    val pkg1 = getWindowPackageName(appWindows[i])
+                    val pkg2 = getWindowPackageName(appWindows[j])
 
                     // Skip if both are OEM overlay packages
                     if (isOemOverlayPackage(pkg1) && isOemOverlayPackage(pkg2)) continue
@@ -197,8 +197,7 @@ class SplitScreenBlockerEngine private constructor() {
         appWindows: List<AccessibilityWindowInfo>
     ): SplitScreenBlockResult {
         for (window in appWindows) {
-            val root = try { window.root } catch (_: Exception) { null }
-            val pkg = root?.packageName?.toString() ?: continue
+            val pkg = getWindowPackageName(window).ifBlank { continue }
 
             if (oemSplitScreenPackages.contains(pkg)) {
                 // Check if this is a split-screen dock/divider (not just a regular app)
@@ -265,8 +264,8 @@ class SplitScreenBlockerEngine private constructor() {
                     val isSideBySide = minArea > 0 && overlapArea < minArea * 0.3f
 
                     if (isSideBySide) {
-                        val pkg1 = try { appWindows[i].root?.packageName?.toString() ?: "" } catch (_: Exception) { "" }
-                        val pkg2 = try { appWindows[j].root?.packageName?.toString() ?: "" } catch (_: Exception) { "" }
+                        val pkg1 = getWindowPackageName(appWindows[i])
+                        val pkg2 = getWindowPackageName(appWindows[j])
 
                         if (isOemOverlayPackage(pkg1) && isOemOverlayPackage(pkg2)) continue
 
@@ -302,8 +301,7 @@ class SplitScreenBlockerEngine private constructor() {
         for (window in windows) {
             if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
 
-            val root = try { window.root } catch (_: Exception) { null }
-            val pkg = root?.packageName?.toString() ?: continue
+            val pkg = getWindowPackageName(window).ifBlank { continue }
 
             // Check for split-screen divider in SystemUI
             if (pkg == "com.android.systemui") {
@@ -328,6 +326,15 @@ class SplitScreenBlockerEngine private constructor() {
         }
 
         return SplitScreenBlockResult(isBlocked = false)
+    }
+
+    private fun getWindowPackageName(window: AccessibilityWindowInfo): String {
+        val root = try { window.root } catch (_: Exception) { null } ?: return ""
+        return try {
+            root.packageName?.toString() ?: ""
+        } finally {
+            try { root.recycle() } catch (_: Exception) {}
+        }
     }
 
     private fun isOemOverlayPackage(pkg: String): Boolean {

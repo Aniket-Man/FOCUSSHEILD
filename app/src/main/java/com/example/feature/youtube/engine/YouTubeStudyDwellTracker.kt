@@ -254,7 +254,7 @@ class YouTubeStudyDwellTracker private constructor(
      */
     private fun currentSession(): FocusSession? = try {
         FocusSessionManager.instance.activeSession.value
-            ?.takeIf { it.isRunning || it.isPaused }
+            ?.takeIf { it.isRunning }
     } catch (_: Exception) {
         null
     }

@@ -676,7 +676,7 @@ object YouTubeDetectionRules {
     fun normalizeString(str: String?): String {
         if (str.isNullOrBlank()) return ""
         return str.lowercase(Locale.ROOT)
-            .replace(Regex("[^a-z0-9]"), "")
+            .replace(Regex("[^\\p{L}\\p{N}]"), "")
             .trim()
     }
 }

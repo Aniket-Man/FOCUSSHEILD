@@ -55,9 +55,10 @@ fun BreakRequestDialog(
     onDismiss: () -> Unit,
     onConfirmBreak: (durationMinutes: Int) -> Unit,
     modifier: Modifier = Modifier,
-    isBlockingEnabled: Boolean = true
+    isBlockingEnabled: Boolean = true,
+    defaultDurationMinutes: Int = 5
 ) {
-    var selectedMinutes by remember { mutableIntStateOf(5) }
+    var selectedMinutes by remember { mutableIntStateOf(defaultDurationMinutes.coerceAtLeast(1)) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -108,41 +109,28 @@ fun BreakRequestDialog(
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BreakOptionRow(
-                        label = stringResource(
-                            R.string.session_break_minutes_short,
-                            5
-                        ),
-                        sublabel = stringResource(R.string.session_break_option_5),
-                        icon = Icons.Outlined.Timer,
-                        isSelected = selectedMinutes == 5,
-                        onClick = { selectedMinutes = 5 },
-                        testTag = "break_option_5"
-                    )
-
-                    BreakOptionRow(
-                        label = stringResource(
-                            R.string.session_break_minutes_short,
-                            10
-                        ),
-                        sublabel = stringResource(R.string.session_break_option_10),
-                        icon = Icons.Outlined.Coffee,
-                        isSelected = selectedMinutes == 10,
-                        onClick = { selectedMinutes = 10 },
-                        testTag = "break_option_10"
-                    )
-
-                    BreakOptionRow(
-                        label = stringResource(
-                            R.string.session_break_minutes_short,
-                            15
-                        ),
-                        sublabel = stringResource(R.string.session_break_option_15),
-                        icon = Icons.Outlined.DirectionsWalk,
-                        isSelected = selectedMinutes == 15,
-                        onClick = { selectedMinutes = 15 },
-                        testTag = "break_option_15"
-                    )
+                    val presetOptions = listOf(5, 10, 15)
+                    val allOptions = if (defaultDurationMinutes > 0 && defaultDurationMinutes !in presetOptions) {
+                        (presetOptions + defaultDurationMinutes).distinct().sorted()
+                    } else {
+                        presetOptions
+                    }
+                    allOptions.forEach { mins ->
+                        val (sublabelRes, icon) = when (mins) {
+                            5 -> R.string.session_break_option_5 to Icons.Outlined.Timer
+                            10 -> R.string.session_break_option_10 to Icons.Outlined.Coffee
+                            15 -> R.string.session_break_option_15 to Icons.Outlined.DirectionsWalk
+                            else -> R.string.session_break_option_custom to Icons.Outlined.Timer
+                        }
+                        BreakOptionRow(
+                            label = stringResource(R.string.session_break_minutes_short, mins),
+                            sublabel = stringResource(sublabelRes),
+                            icon = icon,
+                            isSelected = selectedMinutes == mins,
+                            onClick = { selectedMinutes = mins },
+                            testTag = "break_option_$mins"
+                        )
+                    }
                 }
 
                 if (isStrictModeEnabled) {

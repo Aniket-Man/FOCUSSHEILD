@@ -117,11 +117,11 @@ class FloatingWindowBlockerEngine private constructor() {
         }
 
         try {
+            val focusedPkg = windows.firstOrNull { it.isFocused }?.let(::getWindowPackageName).orEmpty()
             for (w in windows) {
                 // 1. PICTURE-IN-PICTURE MODE (Android 8.0+)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && w.isInPictureInPictureMode) {
-                    val root = try { w.root } catch (_: Exception) { null }
-                    val windowPkg = root?.packageName?.toString() ?: "com.android.systemui.pip"
+                    val windowPkg = getWindowPackageName(w).ifBlank { "com.android.systemui.pip" }
                     Log.w(tag, "Picture-in-Picture (PiP) window detected: $windowPkg")
                     return enforceBlock(FloatingWindowBlockResult(
                         isBlocked = true,
@@ -133,11 +133,10 @@ class FloatingWindowBlockerEngine private constructor() {
                 // Only check application windows
                 if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
 
-                val root = try { w.root } catch (_: Exception) { null }
-                val windowPkg = root?.packageName?.toString() ?: ""
+                val windowPkg = getWindowPackageName(w)
 
-                // Skip self, system, and ignored packages
-                if (shouldIgnorePackage(windowPkg, selfPackageName)) continue
+                // Skip self, system, ignored packages, and windows belonging to the currently focused app (e.g. its own dialogs)
+                if (shouldIgnorePackage(windowPkg, selfPackageName) || windowPkg == focusedPkg) continue
 
                 val rect = Rect()
                 try {
@@ -345,6 +344,15 @@ class FloatingWindowBlockerEngine private constructor() {
         }
 
         return FloatingWindowBlockResult(isBlocked = false)
+    }
+
+    private fun getWindowPackageName(window: AccessibilityWindowInfo): String {
+        val root = try { window.root } catch (_: Exception) { null } ?: return ""
+        return try {
+            root.packageName?.toString() ?: ""
+        } finally {
+            try { root.recycle() } catch (_: Exception) {}
+        }
     }
 
     private fun shouldIgnorePackage(pkg: String, selfPackageName: String): Boolean {

@@ -201,7 +201,6 @@ object YouTubeContentInspectionEngine {
      */
     fun clearChannelContext() {
         activeChannelContext = null
-        YouTubePlaybackSandbox.exitSandbox()
         YouTubeContentEngine.reset()
     }
 
@@ -254,31 +253,8 @@ object YouTubeContentInspectionEngine {
             )
         }
 
-        // 0. Wake up from the Safe Playback Sandbox only if the user clicked a non-player-control element
-        // or navigated away from the watch page (never when toggling full screen or tapping player controls).
-        if (event?.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
-            if (!com.example.feature.youtube.engine.YouTubeNodeExtractor.isPlayerControlOrFullscreenInteraction(event, rootNode)) {
-                YouTubePlaybackSandbox.onVideoClickedOrChanged(now)
-            }
-        } else if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            if (!com.example.feature.youtube.engine.YouTubeNodeExtractor.detectWatchPage(rootNode)) {
-                YouTubePlaybackSandbox.onVideoClickedOrChanged(now)
-            }
-        }
-
-        // 1. If currently in the Safe Playback Sandbox for an approved channel, return APPROVED immediately!
-        // This stops continuous node tree scanning & text extraction during scrolling below the player.
-        if (YouTubePlaybackSandbox.isSandboxActive) {
-            val sandboxedChannel = YouTubePlaybackSandbox.sandboxedChannel ?: ChannelIdentityInfo()
-            return ContentInspectionResult(
-                contentType = YouTubeContentType.VIDEO_PLAYBACK,
-                activeVideo = ActiveVideoInfo(title = YouTubePlaybackSandbox.sandboxedVideoTitle, isPlayerVisible = true, isPlaybackActive = true),
-                channelInfo = sandboxedChannel,
-                approvalStatus = ChannelApprovalStatus.APPROVED,
-                confidence = DetectionConfidence.HIGH,
-                matchedSignals = listOf("safe_playback_sandbox_active")
-            )
-        }
+        // 0. Diagnostic inspection engine only (live enforcement uses YouTubeContentBlockEngine).
+        // Avoid mutating YouTubePlaybackSandbox from here so the two engines never cross-talk.
 
         // Playback has priority over every navigation surface.  YouTube keeps Home/Search
         // containers in its dynamic hierarchy after opening a video, so navigation must never
@@ -340,11 +316,6 @@ object YouTubeContentInspectionEngine {
                     }
                     // Only a verified active video's own channel is remembered.
                     setChannelContext(extractedChannel, isApproved, source = "ACTIVE_PLAYING_VIDEO", now = now)
-
-                    // If approved, transfer this playback into the Safe Playback Sandbox!
-                    if (approvalStatus == ChannelApprovalStatus.APPROVED) {
-                        YouTubePlaybackSandbox.enterSandbox(extractedChannel, activePlayer.title)
-                    }
 
                     signals.add("playback_detected")
                     signals.add("channel_${approvalStatus.name.lowercase(Locale.ROOT)}")

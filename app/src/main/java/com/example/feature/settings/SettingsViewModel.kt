@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 data class SettingsUiState(
     val preferences: FocusPreferences = FocusPreferences(),
     val blockedAppsCount: Int = 0,
+    val blockedWebsitesCount: Int = 0,
     val isAccessibilityEnabled: Boolean = false,
     val isBatteryOptimizationIgnored: Boolean = false,
     val isNotificationListenerGranted: Boolean = false,
@@ -61,6 +62,8 @@ class SettingsViewModel(
         (application as FocusShieldApp).preferencesRepository
     private val blockedAppRepository: BlockedAppRepository =
         (application as FocusShieldApp).blockedAppRepository
+    private val blockedWebsiteRepository =
+        (application as FocusShieldApp).blockedWebsiteRepository
     private val analyticsRepository =
         (application as FocusShieldApp).analyticsRepository
     private val authRepository = (application as FocusShieldApp).authRepository
@@ -120,6 +123,7 @@ class SettingsViewModel(
     private data class InnerSettingsState(
         val prefs: FocusPreferences,
         val blockedAppsCount: Int,
+        val blockedWebsitesCount: Int,
         val isAccessibilityEnabled: Boolean,
         val isBatteryOptimizationIgnored: Boolean,
         val isNotificationListenerGranted: Boolean
@@ -161,13 +165,23 @@ class SettingsViewModel(
         combine(
             preferencesRepository.preferencesFlow,
             blockedAppRepository.enabledBlockedApps,
+            blockedWebsiteRepository.activeBlockedWebsites,
             _isAccessibilityEnabled,
             _isBatteryOptimizationIgnored,
             _isNotificationListenerGranted
-        ) { prefs, blockedList, accessibilityEnabled, batteryIgnored, notificationListener ->
+        ) { args: Array<Any?> ->
+            val prefs = args[0] as FocusPreferences
+            @Suppress("UNCHECKED_CAST")
+            val blockedList = args[1] as List<*>
+            @Suppress("UNCHECKED_CAST")
+            val websiteList = args[2] as List<*>
+            val accessibilityEnabled = args[3] as Boolean
+            val batteryIgnored = args[4] as Boolean
+            val notificationListener = args[5] as Boolean
             InnerSettingsState(
                 prefs = prefs,
                 blockedAppsCount = blockedList.size,
+                blockedWebsitesCount = websiteList.size,
                 isAccessibilityEnabled = accessibilityEnabled,
                 isBatteryOptimizationIgnored = batteryIgnored,
                 isNotificationListenerGranted = notificationListener
@@ -180,6 +194,7 @@ class SettingsViewModel(
         SettingsUiState(
             preferences = inner.prefs,
             blockedAppsCount = inner.blockedAppsCount,
+            blockedWebsitesCount = inner.blockedWebsitesCount,
             isAccessibilityEnabled = inner.isAccessibilityEnabled,
             isBatteryOptimizationIgnored = inner.isBatteryOptimizationIgnored,
             isNotificationListenerGranted = inner.isNotificationListenerGranted,

@@ -188,9 +188,14 @@ fun DigitalWellbeingScreen(
                     0
                 }
                 val persistedNotifs = try {
-                    app.preferencesRepository.preferencesFlow.first().blockedNotificationsCount
+                    com.example.feature.notificationblocker.engine.NotificationBlockerEngine.instance
+                        .silencedCountToday.value
                 } catch (_: Exception) {
-                    0
+                    try {
+                        app.preferencesRepository.preferencesFlow.first().blockedNotificationsCount
+                    } catch (_: Exception) {
+                        0
+                    }
                 }
                 DeviceUsageStatsHelper.getTodayDigitalWellbeingSnapshot(
                     context = context,

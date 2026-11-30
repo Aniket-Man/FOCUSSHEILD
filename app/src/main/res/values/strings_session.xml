@@ -57,7 +57,7 @@
     <string name="session_setup_strict_mode">Strict mode</string>
     <string name="session_setup_strict_body">Timer and Pomodoro cannot be paused or ended early, and strict Pomodoro focus phases cannot be skipped. Breaks remain available.</string>
     <string name="session_setup_approved_channels">YouTube Study Guard</string>
-    <string name="session_setup_approved_channels_body">AI auto-allows educational channels &amp; blocks entertainment &amp; Shorts</string>
+    <string name="session_setup_approved_channels_body">Allows only your approved Study Channels &amp; blocks entertainment &amp; Shorts</string>
     <string name="session_setup_warning">Validation warning</string>
 
     <!-- Session setup sheet -->
@@ -195,6 +195,7 @@
     <string name="session_break_option_5">Quick rest</string>
     <string name="session_break_option_10">Tea or coffee</string>
     <string name="session_break_option_15">Stretch or walk</string>
+    <string name="session_break_option_custom">Configured break</string>
     <string name="session_break_strict_note">Strict mode: protection re-engages when this break ends.</string>
     <string name="session_break_strict_note_no_blocking">Strict mode stays on; pausing and ending early remain locked.</string>
     <string name="session_break_start">Start break (%1$d min)</string>
@@ -206,13 +207,14 @@
     <string name="session_apps_search_desc">Search installed apps</string>
     <string name="session_apps_special">Special apps</string>
     <string name="session_apps_youtube">YouTube</string>
-    <string name="session_apps_youtube_study">Auto-Pilot AI Guard: educational allowed, Shorts blocked</string>
+    <string name="session_apps_youtube_study">Manual Study Guard: approved channels allowed, Shorts blocked</string>
     <string name="session_apps_browser">Browser apps</string>
     <string name="session_apps_browser_study">Block adult and manually added sites in your browser</string>
     <string name="session_apps_distracting">Distracting apps</string>
     <string name="session_apps_no_results">No matching apps. Clear the search to see all apps.</string>
     <string name="session_apps_scanning">Scanning installed apps…</string>
     <string name="session_apps_limit_set">App limit set</string>
+    <string name="session_apps_always_blocked">Always blocked</string>
     <string name="session_apps_block_all">Block completely</string>
     <string name="session_apps_allow_all">Allow completely</string>
     <string name="session_apps_study_mode">Study Mode</string>
@@ -220,7 +222,7 @@
     <string name="session_apps_block_shorts">Block Shorts</string>
     <string name="session_apps_block_homepage">Block homepage</string>
     <string name="session_apps_block_adult">Block adult content</string>
-    <string name="session_apps_websites_allowed">Manage allowed websites</string>
+    <string name="session_apps_websites_allowed">Manage blocked websites</string>
     <string name="session_apps_distracting_short">Distracting</string>
     <string name="session_apps_others">Others</string>
 
@@ -352,4 +354,21 @@
     <string name="session_active_completed_laps">Laps recorded</string>
     <string name="session_active_completed_laps_value">%1$d laps</string>
     <string name="session_active_completed_done">Done · Return home</string>
+
+    <!-- Foreground notification -->
+    <string name="session_fg_default_subject">Study Session</string>
+    <string name="session_fg_default_topic">Focus</string>
+    <string name="session_fg_break_remaining">Break: %1$s remaining</string>
+    <string name="session_fg_pomodoro_focus">Focus (%1$d/%2$d)</string>
+    <string name="session_fg_short_break">Short Break</string>
+    <string name="session_fg_long_break">Long Break</string>
+    <string name="session_fg_stopwatch_elapsed">%1$s (Elapsed)</string>
+    <string name="session_fg_title_break">Break Active (%1$s)</string>
+    <string name="session_fg_title_paused">Session Paused (%1$s)</string>
+    <string name="session_fg_title_active">FocusShield Active (%1$s)</string>
+    <string name="session_fg_status_blocking">App &amp; Shorts Blocker Active</string>
+    <string name="session_fg_status_timer">Timer Active</string>
+    <string name="session_fg_action_pause">Pause</string>
+    <string name="session_fg_action_resume">Resume</string>
+    <string name="session_fg_action_open">Open</string>
 </resources>

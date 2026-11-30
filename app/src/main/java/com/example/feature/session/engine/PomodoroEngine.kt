@@ -201,10 +201,16 @@ class PomodoroEngine(
             phaseAccumulatedPausedMillis = 0L
         } else {
             val deltaSinceSave = if (savedAtTimestamp > 0L) (now - savedAtTimestamp).coerceAtLeast(0L) else 0L
-            val currentPhaseElapsed = (phaseElapsedAtSave + deltaSinceSave).coerceIn(0L, plannedPhaseDuration)
+            val currentPhaseElapsed = (phaseElapsedAtSave + deltaSinceSave).coerceAtLeast(0L)
             phaseStartTimestamp = (now - currentPhaseElapsed).coerceAtLeast(1L)
             phasePauseTimestamp = 0L
             phaseAccumulatedPausedMillis = 0L
+
+            // Advance through any Pomodoro phases that finished while the process was down
+            while (!isCompleted && (now - phaseStartTimestamp) >= getPlannedPhaseDuration()) {
+                val boundary = phaseStartTimestamp + getPlannedPhaseDuration()
+                advanceToNextPhase(boundary)
+            }
         }
     }
 

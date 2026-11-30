@@ -40,8 +40,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,8 +71,8 @@ fun FocusTimePickerSheet(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var hours by remember { mutableIntStateOf((selectedMinutes / 60).coerceIn(0, 23)) }
-    var minutes by remember { mutableIntStateOf((selectedMinutes % 60).coerceIn(0, 59)) }
+    var hours by rememberSaveable { mutableIntStateOf((selectedMinutes / 60).coerceIn(0, 23)) }
+    var minutes by rememberSaveable { mutableIntStateOf((selectedMinutes % 60).coerceIn(0, 59)) }
 
     val totalMins = (hours * 60 + minutes).coerceAtLeast(1)
 
@@ -106,7 +108,7 @@ fun FocusTimePickerSheet(
                 IconButton(
                     onClick = onClose,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(48.dp)
                         .testTag("time_picker_back_button")
                 ) {
                     Icon(
@@ -361,10 +363,17 @@ private fun WheelNumberPicker(
         }
     }
 
-    // Emit user scroll changes when wheel settles or moves
+    // Emit user scroll changes both during dragging and once fling snaps to rest
+    var hasUserScrolled by remember { mutableStateOf(false) }
     LaunchedEffect(selectedIndex, listState.isScrollInProgress) {
-        if (selectedIndex in items.indices && listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            hasUserScrolled = true
+            if (selectedIndex in items.indices) {
+                onValueChange(items[selectedIndex])
+            }
+        } else if (hasUserScrolled && selectedIndex in items.indices) {
             onValueChange(items[selectedIndex])
+            hasUserScrolled = false
         }
     }
 

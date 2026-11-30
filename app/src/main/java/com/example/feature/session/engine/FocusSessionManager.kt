@@ -110,10 +110,14 @@ class FocusSessionManager(
         strictModeConfig: StrictModeConfig = StrictModeConfig(enabled = isStrictMode),
         isStudyChannels: Boolean = true,
         isBrowserStudyMode: Boolean = false,
+        blockYouTubeShorts: Boolean = true,
+        blockYouTubeHomeFeed: Boolean = true,
+        blockAdultWebsites: Boolean = false,
         blockedAppPackages: Set<String> = emptySet(),
         blockNotifications: Boolean = false,
         defaultBreakMinutes: Int = 5,
-        scheduledEndTimeMillis: Long = 0L
+        scheduledEndTimeMillis: Long = 0L,
+        maxBreaks: Int = Int.MAX_VALUE
     ): Result<FocusSession> {
         // Guard *before* any mutation: breakManager.reset() and the engine starts below are
         // side effects that must not happen when the call is going to be refused.
@@ -188,13 +192,18 @@ class FocusSessionManager(
             strictModeConfig = strictModeConfig,
             isStudyChannelsEnabled = isStudyChannels,
             isBrowserStudyModeEnabled = isBrowserStudyMode,
+            blockYouTubeShorts = blockYouTubeShorts,
+            blockYouTubeHomeFeed = blockYouTubeHomeFeed,
+            blockAdultWebsites = blockAdultWebsites,
             blockedAppPackages = blockedAppPackages,
             blockNotifications = blockNotifications,
             defaultBreakMinutes = defaultBreakMinutes.coerceAtLeast(0),
             pomodoroConfig = pomodoroConfig,
             manualBreak = null,
             totalBreakDurationMillis = 0L,
-            scheduledEndTimeMillis = if (scheduledEndTimeMillis > now) scheduledEndTimeMillis else 0L
+            scheduledEndTimeMillis = if (scheduledEndTimeMillis > now) scheduledEndTimeMillis else 0L,
+            maxBreaks = maxBreaks.coerceAtLeast(0),
+            breaksTaken = 0
         )
 
         _activeSession.value = session
@@ -236,6 +245,9 @@ class FocusSessionManager(
                 putBoolean("isStrictModeEnabled", current.isStrictModeEnabled)
                 putBoolean("isStudyChannelsEnabled", current.isStudyChannelsEnabled)
                 putBoolean("isBrowserStudyModeEnabled", current.isBrowserStudyModeEnabled)
+                putBoolean("blockYouTubeShorts", current.blockYouTubeShorts)
+                putBoolean("blockYouTubeHomeFeed", current.blockYouTubeHomeFeed)
+                putBoolean("blockAdultWebsites", current.blockAdultWebsites)
                 putStringSet("blockedAppPackages", current.blockedAppPackages)
                 putBoolean("blockNotifications", current.blockNotifications)
                 putInt("defaultBreakMinutes", current.defaultBreakMinutes)
@@ -244,6 +256,8 @@ class FocusSessionManager(
                 putLong("pomodoroLongBreakDuration", current.pomodoroConfig.longBreakDurationMillis)
                 putLong("totalBreakDurationMillis", current.totalBreakDurationMillis)
                 putLong("scheduledEndTimeMillis", current.scheduledEndTimeMillis)
+                putInt("maxBreaks", current.maxBreaks)
+                putInt("breaksTaken", current.breaksTaken)
                 if (activeBreak != null && activeBreak.isActive) {
                     putString("manualBreakId", activeBreak.id)
                     putLong("manualBreakRequestedMillis", activeBreak.requestedDurationMillis)
@@ -305,11 +319,16 @@ class FocusSessionManager(
             val isStrictMode = prefs.getBoolean("isStrictModeEnabled", false)
             val isStudyChannels = prefs.getBoolean("isStudyChannelsEnabled", true)
             val isBrowserStudyMode = prefs.getBoolean("isBrowserStudyModeEnabled", false)
+            val blockYouTubeShorts = prefs.getBoolean("blockYouTubeShorts", true)
+            val blockYouTubeHomeFeed = prefs.getBoolean("blockYouTubeHomeFeed", true)
+            val blockAdultWebsites = prefs.getBoolean("blockAdultWebsites", false)
             val blockedAppPackages = prefs.getStringSet("blockedAppPackages", emptySet()) ?: emptySet()
             val blockNotifications = prefs.getBoolean("blockNotifications", false)
             val defaultBreakMinutes = prefs.getInt("defaultBreakMinutes", 5)
             var totalBreakDuration = prefs.getLong("totalBreakDurationMillis", 0L)
             val scheduledEndTimeMillis = prefs.getLong("scheduledEndTimeMillis", 0L)
+            val maxBreaks = prefs.getInt("maxBreaks", Int.MAX_VALUE)
+            val breaksTaken = prefs.getInt("breaksTaken", 0)
             val currentCycle = prefs.getInt("currentCycle", 1)
             val totalCycles = prefs.getInt("totalCycles", 4)
             val savedPhaseStr = prefs.getString("pomodoroPhase", null)
@@ -333,10 +352,48 @@ class FocusSessionManager(
                 return null
             }
 
-            if (scheduledEndTimeMillis > 0L && now > scheduledEndTimeMillis + 300_000L) {
-                // Scheduled window ended more than 5 minutes ago while app was closed
+            val helperCompleteOfflineSession: (Long) -> FocusSession = { completedElapsed ->
+                val completed = FocusSession(
+                    id = id,
+                    mode = mode,
+                    subject = subject,
+                    topic = topic,
+                    goal = goal,
+                    state = SessionState.COMPLETED,
+                    startedAt = startedAt,
+                    plannedDurationMillis = plannedDuration,
+                    elapsedDurationMillis = completedElapsed.coerceIn(0L, plannedDuration.coerceAtLeast(completedElapsed)),
+                    remainingDurationMillis = 0L,
+                    pomodoroPhase = if (mode == SessionMode.POMODORO) PomodoroPhase.LONG_BREAK else null,
+                    currentCycle = totalCycles,
+                    totalCycles = totalCycles,
+                    isAppBlockingEnabled = isAppBlocking,
+                    isStrictModeEnabled = isStrictMode,
+                    strictModeConfig = StrictModeConfig(enabled = isStrictMode),
+                    isStudyChannelsEnabled = isStudyChannels,
+                    isBrowserStudyModeEnabled = isBrowserStudyMode,
+                    blockYouTubeShorts = blockYouTubeShorts,
+                    blockYouTubeHomeFeed = blockYouTubeHomeFeed,
+                    blockAdultWebsites = blockAdultWebsites,
+                    blockedAppPackages = blockedAppPackages,
+                    blockNotifications = blockNotifications,
+                    defaultBreakMinutes = defaultBreakMinutes,
+                    pomodoroConfig = pomodoroConfig,
+                    manualBreak = null,
+                    totalBreakDurationMillis = totalBreakDuration,
+                    scheduledEndTimeMillis = scheduledEndTimeMillis,
+                    maxBreaks = maxBreaks,
+                    breaksTaken = breaksTaken
+                )
                 clearActiveSessionFromDisk(context)
-                return null
+                StrictModeEngine.instance.onSessionCompleted(context)
+                _activeSession.value = completed
+                _sessionState.value = SessionState.COMPLETED
+                completed
+            }
+
+            if (scheduledEndTimeMillis > 0L && now >= scheduledEndTimeMillis) {
+                return helperCompleteOfflineSession(plannedDuration)
             }
 
             // In Strict Mode (non-Stopwatch), a session cannot remain paused indefinitely across app close
@@ -385,10 +442,9 @@ class FocusSessionManager(
                         val capNow = if (scheduledEndTimeMillis > 0L) minOf(now, scheduledEndTimeMillis) else now
                         (capNow - effectiveSavedAt).coerceAtLeast(0L)
                     } else 0L
-                    if (scheduledEndTimeMillis <= 0L && !isEnginePaused && savedElapsed + deltaSinceSave > plannedDuration + 300_000L) {
-                        // Timer expired more than 5 minutes ago while app was closed
-                        clearActiveSessionFromDisk(context)
-                        return null
+                    if (scheduledEndTimeMillis <= 0L && !isEnginePaused && savedElapsed + deltaSinceSave >= plannedDuration) {
+                        // Timer finished while app was closed: finalize cleanly as COMPLETED so user can Save
+                        return helperCompleteOfflineSession(plannedDuration)
                     }
                     timerEngine.restore(
                         durationMillis = plannedDuration,
@@ -417,6 +473,9 @@ class FocusSessionManager(
                         wasPaused = isEnginePaused,
                         now = now
                     )
+                    if (pomodoroEngine.isCompleted) {
+                        return helperCompleteOfflineSession(pomodoroEngine.calculateTotalFocusElapsed(now))
+                    }
                 }
             }
 
@@ -458,13 +517,18 @@ class FocusSessionManager(
                 strictModeConfig = StrictModeConfig(enabled = isStrictMode),
                 isStudyChannelsEnabled = isStudyChannels,
                 isBrowserStudyModeEnabled = isBrowserStudyMode,
+                blockYouTubeShorts = blockYouTubeShorts,
+                blockYouTubeHomeFeed = blockYouTubeHomeFeed,
+                blockAdultWebsites = blockAdultWebsites,
                 blockedAppPackages = blockedAppPackages,
                 blockNotifications = blockNotifications,
                 defaultBreakMinutes = defaultBreakMinutes,
                 pomodoroConfig = pomodoroConfig,
                 manualBreak = restoredBreak,
                 totalBreakDurationMillis = totalBreakDuration,
-                scheduledEndTimeMillis = scheduledEndTimeMillis
+                scheduledEndTimeMillis = scheduledEndTimeMillis,
+                maxBreaks = maxBreaks,
+                breaksTaken = breaksTaken
             )
 
             _activeSession.value = session
@@ -503,6 +567,7 @@ class FocusSessionManager(
     fun startBreak(durationMinutes: Int): ManualBreakInfo? {
         val current = _activeSession.value ?: return null
         if (current.state != SessionState.RUNNING) return null
+        if (current.breaksTaken >= current.maxBreaks) return null
         val now = currentTimeProvider()
 
         // Pause engine study timing
@@ -513,8 +578,19 @@ class FocusSessionManager(
         }
 
         val breakInfo = breakManager.startBreak(current.id, durationMinutes, now)
+        if (current.isStrictModeEnabled &&
+            current.mode != SessionMode.STOPWATCH &&
+            current.scheduledEndTimeMillis <= 0L
+        ) {
+            cachedAppContext?.let {
+                StrictModeEngine.instance.adjustStrictMode(it, breakInfo.requestedDurationMillis)
+            }
+        }
         _activeSession.update {
-            it?.copy(manualBreak = breakInfo)
+            it?.copy(
+                manualBreak = breakInfo,
+                breaksTaken = it.breaksTaken + 1
+            )
         }
         startTicker()
         persistSnapshotSafely()
@@ -530,6 +606,16 @@ class FocusSessionManager(
 
         val endedBreak = breakManager.endBreakEarly(now)
         val addedBreakDuration = endedBreak?.actualDurationMillis ?: 0L
+        if (endedBreak != null &&
+            current.isStrictModeEnabled &&
+            current.mode != SessionMode.STOPWATCH &&
+            current.scheduledEndTimeMillis <= 0L
+        ) {
+            val unusedMillis = (endedBreak.requestedDurationMillis - addedBreakDuration).coerceAtLeast(0L)
+            if (unusedMillis > 0L) {
+                cachedAppContext?.let { StrictModeEngine.instance.adjustStrictMode(it, -unusedMillis) }
+            }
+        }
 
         // Resume engine study timing
         when (current.mode) {
@@ -685,6 +771,7 @@ class FocusSessionManager(
         )
         _sessionState.value = SessionState.COMPLETED
         _activeSession.value = completedSession
+        cachedAppContext?.let { StrictModeEngine.instance.onSessionCompleted(it) }
 
         timerEngine.reset()
         stopwatchEngine.reset()
@@ -716,6 +803,7 @@ class FocusSessionManager(
         )
         _sessionState.value = SessionState.CANCELLED
         _activeSession.value = cancelledSession
+        cachedAppContext?.let { StrictModeEngine.instance.onSessionCompleted(it) }
 
         timerEngine.reset()
         stopwatchEngine.reset()

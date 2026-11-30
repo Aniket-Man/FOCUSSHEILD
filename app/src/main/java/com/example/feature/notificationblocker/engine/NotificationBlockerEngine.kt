@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -86,6 +88,8 @@ class NotificationBlockerEngine private constructor(
     private val cachesPrimed = CompletableDeferred<Unit>()
 
     init {
+        loadVaultFromPrefs()
+
         // Observe preferences and sync fast cache
         engineScope.launch {
             preferencesRepository.preferencesFlow.collectLatest { prefs ->
@@ -222,12 +226,13 @@ class NotificationBlockerEngine private constructor(
                 sessionId = currentSession?.id
             )
 
-            // Add to in-memory vault (capped at 150 items)
+            // Add to vault (capped at 150 items) and persist
             silencedVaultItems.add(0, record)
             if (silencedVaultItems.size > 150) {
                 silencedVaultItems.removeAt(silencedVaultItems.size - 1)
             }
             _silencedVaultFlow.value = silencedVaultItems.toList()
+            engineScope.launch { persistVaultToPrefs() }
 
             // Update stats. The counter is only a local cache for the "today" chip; the durable
             // record is the NOTIFICATION_SILENCED event, which is what syncs and what a restore
@@ -273,8 +278,16 @@ class NotificationBlockerEngine private constructor(
         if (ProtectionPolicy.SAFE_SYSTEM_PACKAGES.contains(pkg)) {
             return true
         }
-        // Telecom / Dialers / Emergency alerts
-        if (pkg.contains("telecom") || pkg.contains("dialer") || pkg.contains("phone") || pkg.contains("emergency")) {
+        // Telecom / Dialers / Emergency alerts (avoid loose substring matches like "phone" matching third-party apps)
+        if (pkg == "com.android.phone" ||
+            pkg == "com.android.server.telecom" ||
+            pkg == "com.android.dialer" ||
+            pkg == "com.google.android.dialer" ||
+            pkg == "com.samsung.android.dialer" ||
+            pkg == "com.android.cellbroadcastreceiver" ||
+            pkg == "com.google.android.cellbroadcastreceiver" ||
+            pkg.contains("emergency", ignoreCase = true)
+        ) {
             return true
         }
         return false
@@ -350,11 +363,13 @@ class NotificationBlockerEngine private constructor(
     fun clearVault() {
         silencedVaultItems.clear()
         _silencedVaultFlow.value = emptyList()
+        engineScope.launch { persistVaultToPrefs() }
     }
 
     fun deleteVaultItem(id: String) {
         silencedVaultItems.removeAll { it.id == id }
         _silencedVaultFlow.value = silencedVaultItems.toList()
+        engineScope.launch { persistVaultToPrefs() }
     }
 
     /**
@@ -378,13 +393,79 @@ class NotificationBlockerEngine private constructor(
             sessionId = sessionManager.activeSession.value?.id
         )
         silencedVaultItems.add(0, record)
+        if (silencedVaultItems.size > 150) {
+            silencedVaultItems.removeAt(silencedVaultItems.size - 1)
+        }
         _silencedVaultFlow.value = silencedVaultItems.toList()
         engineScope.launch {
+            persistVaultToPrefs()
             preferencesRepository.incrementBlockedNotificationsCount()
         }
     }
 
+    private fun loadVaultFromPrefs() {
+        try {
+            val raw = appContext.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(VAULT_PREFS_KEY, null) ?: return
+            val arr = JSONArray(raw)
+            val loaded = mutableListOf<SilencedNotificationRecord>()
+            for (i in 0 until minOf(arr.length(), 150)) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val pkg = obj.optString("packageName").takeIf { it.isNotBlank() } ?: continue
+                loaded.add(
+                    SilencedNotificationRecord(
+                        id = id,
+                        packageName = pkg,
+                        appName = obj.optString("appName", pkg),
+                        title = obj.optString("title", ""),
+                        text = obj.optString("text", ""),
+                        senderName = obj.optString("senderName").takeIf { it.isNotBlank() },
+                        timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                        wasDuringSession = obj.optBoolean("wasDuringSession", false),
+                        sessionId = obj.optString("sessionId").takeIf { it.isNotBlank() }
+                    )
+                )
+            }
+            silencedVaultItems.clear()
+            silencedVaultItems.addAll(loaded)
+            _silencedVaultFlow.value = silencedVaultItems.toList()
+        } catch (e: Exception) {
+            Log.w(tag, "Failed to load notification vault: ${e.message}")
+        }
+    }
+
+    private fun persistVaultToPrefs() {
+        try {
+            val arr = JSONArray()
+            silencedVaultItems.take(150).forEach { r ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", r.id)
+                        put("packageName", r.packageName)
+                        put("appName", r.appName)
+                        put("title", r.title)
+                        put("text", r.text)
+                        put("senderName", r.senderName ?: "")
+                        put("timestamp", r.timestamp)
+                        put("wasDuringSession", r.wasDuringSession)
+                        put("sessionId", r.sessionId ?: "")
+                    }
+                )
+            }
+            appContext.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(VAULT_PREFS_KEY, arr.toString())
+                .apply()
+        } catch (e: Exception) {
+            Log.w(tag, "Failed to persist notification vault: ${e.message}")
+        }
+    }
+
     companion object {
+
+        private const val VAULT_PREFS_NAME = "notification_blocker_vault_prefs"
+        private const val VAULT_PREFS_KEY = "silenced_vault_json"
 
         /** Upper bound on how long an incoming notification waits for the caches to be primed. */
         private const val CACHE_PRIME_TIMEOUT_MILLIS = 2_000L

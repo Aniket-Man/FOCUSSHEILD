@@ -29,7 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
@@ -38,6 +37,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.core.accessibility.AccessibilityHelper
 import com.example.core.design.FocusColors
 import com.example.core.design.FocusShapes
 import com.example.core.design.FocusSpacing
@@ -90,6 +91,8 @@ fun StudyChannelsScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val isAccessibilityEnabled by AccessibilityHelper.isServiceEnabledFlow.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(uiState.feedbackMessage) {
@@ -136,7 +139,7 @@ fun StudyChannelsScreen(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "YouTube Study Guard",
+                            text = "YouTube Study Channels",
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = FocusColors.TextPrimary
@@ -146,7 +149,7 @@ fun StudyChannelsScreen(
                             modifier = Modifier.semantics { heading() }
                         )
                         Text(
-                            text = "Auto-Pilot Channel Memory",
+                            text = "Manual Channel Whitelist",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = FocusColors.TextSecondary
                             ),
@@ -208,11 +211,60 @@ fun StudyChannelsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (!isAccessibilityEnabled) {
+                    item(key = "accessibility_warning") {
+                        Surface(
+                            color = FocusColors.AmberLight,
+                            shape = FocusShapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, FocusColors.AmberOrange.copy(alpha = 0.45f), FocusShapes.medium)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    tint = FocusColors.AmberText
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Accessibility Service is off",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            color = FocusColors.AmberText,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                    Text(
+                                        text = "Enable FocusShield Accessibility to enforce YouTube Study Mode.",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = FocusColors.AmberText
+                                        )
+                                    )
+                                }
+                                Button(
+                                    onClick = { AccessibilityHelper.openAccessibilitySettings(context) },
+                                    shape = RoundedCornerShape(50),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Enable", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 item(key = "hero_card") {
-                    AutoPilotGuardHeroCard(
+                    ManualStudyGuardHeroCard(
                         allowedCount = uiState.totalAllowedCount,
                         blockedCount = uiState.totalBlockedCount,
-                        savedPercent = uiState.aiCallsSavedPercent
+                        isAccessibilityEnabled = isAccessibilityEnabled
                     )
                 }
 
@@ -307,10 +359,10 @@ fun StudyChannelsScreen(
 }
 
 @Composable
-private fun AutoPilotGuardHeroCard(
+private fun ManualStudyGuardHeroCard(
     allowedCount: Int,
     blockedCount: Int,
-    savedPercent: Int
+    isAccessibilityEnabled: Boolean
 ) {
     Box(
         modifier = Modifier
@@ -345,11 +397,13 @@ private fun AutoPilotGuardHeroCard(
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF4ADE80))
+                            .background(
+                                if (isAccessibilityEnabled) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+                            )
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "AUTO-PILOT ACTIVE",
+                        text = if (isAccessibilityEnabled) "MANUAL STUDY MODE" else "SERVICE OFF",
                         color = FocusColors.HeroOnColor,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -365,14 +419,14 @@ private fun AutoPilotGuardHeroCard(
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        imageVector = Icons.Rounded.Shield,
                         contentDescription = null,
                         tint = Color(0xFFFDE68A),
                         modifier = Modifier.size(13.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "0ms Memory",
+                        text = "Whitelist Only",
                         color = FocusColors.HeroOnColor,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
@@ -382,14 +436,14 @@ private fun AutoPilotGuardHeroCard(
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Watch lectures freely. Distractions stay out.",
+                    text = "Only approved study channels play.",
                     style = MaterialTheme.typography.titleMedium.copy(
                         color = FocusColors.HeroOnColor,
                         fontWeight = FontWeight.Bold
                     )
                 )
                 Text(
-                    text = "AI verifies unseen channels once and saves them locally—repeat visits use 0 AI credits. Shorts always stay blocked.",
+                    text = "Add the educational channels you trust below. Unlisted channels and Shorts stay blocked during Study Mode.",
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = FocusColors.HeroOnColorMuted.copy(alpha = 0.9f),
                         lineHeight = 17.sp
@@ -409,11 +463,6 @@ private fun AutoPilotGuardHeroCard(
                 HeroStatPill(
                     label = "Blocked",
                     value = blockedCount.toString(),
-                    modifier = Modifier.weight(1f)
-                )
-                HeroStatPill(
-                    label = "AI Saved",
-                    value = "$savedPercent%",
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -635,21 +684,12 @@ private fun SmartChannelItemCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (channel.verifiedByAi) {
-                        ChannelBadgeChip(
-                            text = "AI Auto",
-                            icon = Icons.Rounded.AutoAwesome,
-                            containerColor = FocusColors.PrimaryContainer,
-                            contentColor = FocusColors.OnPrimaryContainer
-                        )
-                    } else {
-                        ChannelBadgeChip(
-                            text = "Manual",
-                            icon = Icons.Rounded.Tune,
-                            containerColor = FocusColors.SurfaceSubtle,
-                            contentColor = FocusColors.TextSecondary
-                        )
-                    }
+                    ChannelBadgeChip(
+                        text = "Manual",
+                        icon = Icons.Rounded.Tune,
+                        containerColor = FocusColors.SurfaceSubtle,
+                        contentColor = FocusColors.TextSecondary
+                    )
 
                     val categoryLabel = formatCategoryLabel(channel.category, channel.isApproved)
                     if (categoryLabel != null) {
@@ -660,19 +700,6 @@ private fun SmartChannelItemCard(
                             contentColor = if (channel.isApproved) FocusColors.EmeraldText else FocusColors.BlockedText
                         )
                     }
-                }
-
-                if (channel.aiReason.isNotBlank()) {
-                    Text(
-                        text = channel.aiReason,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            color = FocusColors.TextMuted,
-                            fontSize = 11.5.sp,
-                            lineHeight = 15.sp
-                        ),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
 
@@ -778,13 +805,13 @@ private fun ChannelEmptyStateCard(
 
             val titleText = when {
                 searchQuery.isNotBlank() -> "No channels match \"$searchQuery\""
-                selectedTab == StudyChannelTab.ALLOWED -> "No educational channels learned yet"
-                else -> "No blocked entertainment channels yet"
+                selectedTab == StudyChannelTab.ALLOWED -> "No study channels added yet"
+                else -> "No blocked channels yet"
             }
             val bodyText = when {
                 searchQuery.isNotBlank() -> "Try a different channel name or @handle, or tap + to add a new study channel."
-                selectedTab == StudyChannelTab.ALLOWED -> "Start studying on YouTube—AI auto-learns study channels on your first visit—or add channels manually below."
-                else -> "When AI blocks an entertainment, gaming, or vlog channel during a focus session, it appears here automatically."
+                selectedTab == StudyChannelTab.ALLOWED -> "Add your trusted educational channels below so they can play during YouTube Study Mode."
+                else -> "Channels you move to Blocked stay blocked even if matched by keyword or handle."
             }
 
             Text(

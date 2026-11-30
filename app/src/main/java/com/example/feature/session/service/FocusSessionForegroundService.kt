@@ -471,12 +471,15 @@ class FocusSessionForegroundService : Service() {
                 .build()
         }
 
-        val subject = session.subject.ifBlank { "Study Session" }
-        val topic = session.topic.ifBlank { "Focus" }
+        val subject = session.subject.ifBlank { getString(R.string.session_fg_default_subject) }
+        val topic = session.topic.ifBlank { getString(R.string.session_fg_default_topic) }
 
         val timeFormatted = if (session.isBreakActive && session.manualBreak != null) {
             val breakRem = session.manualBreak.calculateRemainingMillis(System.currentTimeMillis())
-            "Break: ${TimeFormatter.formatDigital(breakRem, alwaysShowHours = false)} remaining"
+            getString(
+                R.string.session_fg_break_remaining,
+                TimeFormatter.formatDigital(breakRem, alwaysShowHours = false)
+            )
         } else {
             when (session.mode) {
                 SessionMode.TIMER -> {
@@ -484,26 +487,37 @@ class FocusSessionForegroundService : Service() {
                 }
                 SessionMode.POMODORO -> {
                     val phaseLabel = when (session.pomodoroPhase) {
-                        PomodoroPhase.FOCUS -> "Focus (${session.currentCycle}/${session.totalCycles})"
-                        PomodoroPhase.SHORT_BREAK -> "Short Break"
-                        PomodoroPhase.LONG_BREAK -> "Long Break"
-                        null -> "Focus"
+                        PomodoroPhase.FOCUS -> getString(
+                            R.string.session_fg_pomodoro_focus,
+                            session.currentCycle,
+                            session.totalCycles
+                        )
+                        PomodoroPhase.SHORT_BREAK -> getString(R.string.session_fg_short_break)
+                        PomodoroPhase.LONG_BREAK -> getString(R.string.session_fg_long_break)
+                        null -> getString(R.string.session_fg_default_topic)
                     }
                     "$phaseLabel: ${TimeFormatter.formatDigital(session.remainingDurationMillis, alwaysShowHours = false)}"
                 }
                 SessionMode.STOPWATCH -> {
-                    "${TimeFormatter.formatDigital(session.elapsedDurationMillis, alwaysShowHours = true)} (Elapsed)"
+                    getString(
+                        R.string.session_fg_stopwatch_elapsed,
+                        TimeFormatter.formatDigital(session.elapsedDurationMillis, alwaysShowHours = true)
+                    )
                 }
             }
         }
 
         val title = when {
-            session.isBreakActive -> "☕ Break Active ($subject)"
-            session.isPaused -> "⏸️ Session Paused ($subject)"
-            else -> "FocusShield Active ($subject)"
+            session.isBreakActive -> getString(R.string.session_fg_title_break, subject)
+            session.isPaused -> getString(R.string.session_fg_title_paused, subject)
+            else -> getString(R.string.session_fg_title_active, subject)
         }
 
-        val statusDetail = if (session.isAppBlockingEnabled) "App & Shorts Blocker Active" else "Timer Active"
+        val statusDetail = if (session.isAppBlockingEnabled) {
+            getString(R.string.session_fg_status_blocking)
+        } else {
+            getString(R.string.session_fg_status_timer)
+        }
         val contentText = "$timeFormatted • $statusDetail"
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -528,7 +542,7 @@ class FocusSessionForegroundService : Service() {
                 Intent(this, FocusSessionForegroundService::class.java).apply { action = ACTION_PAUSE },
                 pendingIntentFlags()
             )
-            builder.addAction(0, "Pause", pauseIntent)
+            builder.addAction(0, getString(R.string.session_fg_action_pause), pauseIntent)
         } else if (session.isPaused) {
             val resumeIntent = PendingIntent.getService(
                 this,
@@ -536,11 +550,11 @@ class FocusSessionForegroundService : Service() {
                 Intent(this, FocusSessionForegroundService::class.java).apply { action = ACTION_RESUME },
                 pendingIntentFlags()
             )
-            builder.addAction(0, "Resume", resumeIntent)
+            builder.addAction(0, getString(R.string.session_fg_action_resume), resumeIntent)
         }
 
         // Action: Open Session
-        builder.addAction(0, "Open", contentIntent)
+        builder.addAction(0, getString(R.string.session_fg_action_open), contentIntent)
 
         return builder.build()
     }

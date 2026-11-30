@@ -27,6 +27,12 @@
     <string name="blocks_instagram_reels_short">IG Reels</string>
     <string name="blocks_other_short">Other blocks</string>
     <string name="blocks_websites_short">Block Websites</string>
+    <string name="blocks_blocked_apps_row">Always-blocked apps</string>
+    <string name="blocks_locked_strict">Locked</string>
+    <plurals name="blocks_website_count">
+        <item quantity="one">%1$d site</item>
+        <item quantity="other">%1$d sites</item>
+    </plurals>
     <string name="blocks_added">Added</string>
     <string name="blocks_strict_protections">Strict mode protections</string>
     <string name="blocks_uninstall_title">Block FocusShield app uninstall</string>

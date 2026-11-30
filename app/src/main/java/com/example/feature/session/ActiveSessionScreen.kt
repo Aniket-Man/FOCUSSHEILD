@@ -10,6 +10,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +50,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +73,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.design.FocusColors
@@ -107,9 +113,10 @@ fun ActiveSessionScreen(
     val isFloatingOverlayShowing by
         com.example.feature.timer.FloatingTimerService.isOverlayShowing.collectAsStateWithLifecycle()
 
-    // When the summary is prepared (upon ending or completing), navigate to the review screen.
-    LaunchedEffect(pendingSummary) {
-        if (pendingSummary != null) {
+    // When the summary is prepared (upon ending or completing), navigate to the review screen
+    // once any active scratch-card reward dialog has been dismissed.
+    LaunchedEffect(pendingSummary, pendingScratchCard) {
+        if (pendingSummary != null && pendingScratchCard == null) {
             onNavigateToSummary()
         }
     }
@@ -125,6 +132,7 @@ fun ActiveSessionScreen(
     )
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var permissionStatus by remember {
         mutableStateOf(FocusPermissionManager.getPermissionStatus(context))
     }
@@ -135,6 +143,17 @@ fun ActiveSessionScreen(
             context,
             requiresBlocking = requiresBlocking
         )
+    }
+
+    DisposableEffect(lifecycleOwner, requiresBlocking) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                com.example.core.accessibility.AccessibilityHelper.updateState(context)
+                refreshPermissions()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val hasMandatoryPermissions =
@@ -200,7 +219,8 @@ fun ActiveSessionScreen(
                 showBreakDialog = false
                 viewModel.startBreak(minutes)
             },
-            isBlockingEnabled = requiresBlocking && hasMandatoryPermissions
+            isBlockingEnabled = requiresBlocking && hasMandatoryPermissions,
+            defaultDurationMinutes = uiState.defaultBreakMinutes
         )
     }
 
@@ -395,7 +415,10 @@ fun ActiveSessionScreen(
                                 if (isStrictSession) {
                                     showStrictLockDialog = true
                                 } else {
-                                    com.example.feature.timer.FloatingTimerService.stop(context)
+                                    com.example.feature.timer.FloatingTimerService.stop(
+                                        context,
+                                        userDismissed = true
+                                    )
                                 }
                             } else {
                                 com.example.feature.timer.FloatingTimerService.start(
@@ -524,6 +547,7 @@ fun ActiveSessionScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RunningSessionView(
     uiState: ActiveSessionUiState,
@@ -561,9 +585,9 @@ private fun RunningSessionView(
         if (hasHeaderContext) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 if (hasHeaderPills) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (uiState.subject.isNotBlank()) {
                             Box(
@@ -989,42 +1013,47 @@ private fun RunningSessionView(
                 .padding(bottom = FocusSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            val canTakeManualBreak = uiState.mode == SessionMode.POMODORO ||
+                (uiState.maxBreaks > 0 && uiState.breaksTaken < uiState.maxBreaks)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
-                    onClick = onTakeBreak,
-                    shape = FocusShapes.large,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        FocusColors.CyanBlue.copy(alpha = 0.5f)
-                    ),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = FocusColors.CyanText
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 46.dp)
-                        .testTag("take_break_button")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+                if (uiState.mode == SessionMode.POMODORO || uiState.maxBreaks > 0) {
+                    OutlinedButton(
+                        onClick = onTakeBreak,
+                        enabled = canTakeManualBreak,
+                        shape = FocusShapes.large,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            FocusColors.CyanBlue.copy(alpha = if (canTakeManualBreak) 0.5f else 0.25f)
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = FocusColors.CyanText
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 46.dp)
+                            .testTag("take_break_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Coffee,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.session_active_take_break),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Coffee,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
                             )
-                        )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.session_active_take_break),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                            )
+                        }
                     }
                 }
 
@@ -1382,9 +1411,13 @@ private fun BreakActiveView(
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val strokeWidth = 10.dp.toPx()
+                val remainingSweep = 360f * (1f - uiState.breakProgress).coerceIn(0f, 1f)
                 drawCircle(color = cyanBg, style = Stroke(width = strokeWidth))
-                drawCircle(
+                drawArc(
                     color = cyanColor,
+                    startAngle = -90f,
+                    sweepAngle = remainingSweep,
+                    useCenter = false,
                     style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                 )
             }

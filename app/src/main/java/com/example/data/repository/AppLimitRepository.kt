@@ -214,6 +214,13 @@ class AppLimitRepository(
             return@mutate AppLimitWriteResult.Rejected(AppLimitWriteResult.Reason.STRICT_LOCKED)
         }
         val existing = dailyAppUsageDao.getUsage(packageName, dateString)
+        runCatching {
+            val app = com.example.FocusShieldApp.instance
+            val rawSystem = com.example.core.util.DeviceUsageStatsHelper
+                .getTodayAllAppsUsageMillis(app)[packageName] ?: 0L
+            com.example.feature.applimits.engine.UsageBaselineStore
+                .setBaseline(app, packageName, dateString, rawSystem)
+        }
         AppLimitWriteCompletion.run({
             if (existing != null) dailyAppUsageDao.insertOrUpdate(existing.copy(
                 usedMillis = 0L,

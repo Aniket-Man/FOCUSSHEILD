@@ -28,10 +28,13 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -39,6 +42,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -46,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -62,6 +67,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -77,10 +83,15 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.accessibility.AccessibilityFeaturePromptInfo
+import com.example.core.accessibility.AccessibilityHelper
+import com.example.core.accessibility.AccessibilityPermissionRequiredDialog
 import com.example.core.design.FocusColors
 import com.example.core.design.FocusSpacing
 import com.example.core.design.rememberFocusDockState
+import com.example.core.permission.FocusPermissionManager
 import com.example.core.ui.BottomTab
+import com.example.core.ui.FocusActionRow
 import com.example.core.ui.FocusBottomNavigation
 import com.example.core.ui.FocusDestructiveDialog
 import com.example.core.ui.FocusStatusMessage
@@ -90,14 +101,17 @@ import com.example.feature.applimits.ui.AppLimitFeedback
 import com.example.feature.applimits.ui.AppLimitPermissionNotices
 import com.example.feature.applimits.ui.AppLimitUiItem
 import com.example.feature.applimits.ui.AppLimitsViewModel
+import com.example.feature.blocks.ui.NotificationBlockerSheet
 import com.example.feature.settings.SettingsViewModel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BlocksScreen(
     appLimitsViewModel: AppLimitsViewModel,
     settingsViewModel: SettingsViewModel,
     onTabSelected: (BottomTab) -> Unit,
     onNavigateToWebsiteBlocker: () -> Unit = {},
+    onNavigateToBlockedApps: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val limits by appLimitsViewModel.uiState.collectAsStateWithLifecycle()
@@ -106,6 +120,7 @@ fun BlocksScreen(
     val settingsSaving by settingsViewModel.isSaving.collectAsStateWithLifecycle()
     val settingsError by settingsViewModel.operationError.collectAsStateWithLifecycle()
     val settingsLockError by settingsViewModel.strictLockMessage.collectAsStateWithLifecycle()
+    val adminActive by settingsViewModel.isDeviceAdminActive.collectAsStateWithLifecycle()
     val pendingAdmin by settingsViewModel.pendingDeviceAdminRequest.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -113,7 +128,29 @@ fun BlocksScreen(
     var showEditor by rememberSaveable { mutableStateOf(false) }
     var editingPackage by rememberSaveable { mutableStateOf<String?>(null) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
+    var showNotificationSheet by rememberSaveable { mutableStateOf(false) }
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
+    var accessibilityPrompt by remember { mutableStateOf<AccessibilityFeaturePromptInfo?>(null) }
+    val notificationSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    fun toggleWithAccessibility(
+        enabled: Boolean,
+        titleRes: Int,
+        reasonRes: Int,
+        featureKey: String?,
+        action: (Boolean) -> Unit
+    ) {
+        if (enabled && !AccessibilityHelper.isAccessibilityServiceEnabled(context)) {
+            accessibilityPrompt = AccessibilityFeaturePromptInfo(
+                title = context.getString(titleRes),
+                description = context.getString(reasonRes),
+                featureKey = featureKey,
+                onGranted = { action(true) }
+            )
+        } else {
+            action(enabled)
+        }
+    }
 
     val adminLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         settingsViewModel.onDeviceAdminRequestResult()
@@ -250,7 +287,7 @@ fun BlocksScreen(
                     )
                 }
 
-                item { SectionHeading(stringResource(R.string.blocks_short_section), pro = true) }
+                item { SectionHeading(stringResource(R.string.blocks_short_section), pro = false) }
                 item {
                     AddBlockRow(
                         icon = Icons.Rounded.SmartDisplay,
@@ -258,7 +295,15 @@ fun BlocksScreen(
                         title = stringResource(R.string.blocks_youtube_shorts_short),
                         added = settings.preferences.isYouTubeShortsBlockingEnabled,
                         enabled = !settingsSaving,
-                        onToggle = settingsViewModel::updateYouTubeShortsBlocking
+                        onToggle = { enabled ->
+                            toggleWithAccessibility(
+                                enabled = enabled,
+                                titleRes = R.string.settings_youtube_shorts,
+                                reasonRes = R.string.settings_youtube_shorts_permission,
+                                featureKey = AccessibilityHelper.FEATURE_YT_SHORTS,
+                                action = settingsViewModel::updateYouTubeShortsBlocking
+                            )
+                        }
                     )
                 }
                 item {
@@ -268,24 +313,89 @@ fun BlocksScreen(
                         title = stringResource(R.string.blocks_instagram_reels_short),
                         added = settings.preferences.isInstagramReelsBlockingEnabled,
                         enabled = !settingsSaving,
-                        onToggle = settingsViewModel::updateInstagramReelsBlocking
+                        onToggle = { enabled ->
+                            toggleWithAccessibility(
+                                enabled = enabled,
+                                titleRes = R.string.settings_instagram_reels,
+                                reasonRes = R.string.settings_instagram_permission,
+                                featureKey = AccessibilityHelper.FEATURE_IG_REELS,
+                                action = settingsViewModel::updateInstagramReelsBlocking
+                            )
+                        }
+                    )
+                }
+                item {
+                    AddBlockRow(
+                        icon = Icons.Rounded.Movie,
+                        iconTint = FocusColors.Primary,
+                        title = stringResource(R.string.blocks_facebook_reels),
+                        added = settings.preferences.isFacebookReelsBlockingEnabled,
+                        enabled = !settingsSaving,
+                        onToggle = { enabled ->
+                            toggleWithAccessibility(
+                                enabled = enabled,
+                                titleRes = R.string.settings_facebook_reels,
+                                reasonRes = R.string.settings_facebook_permission,
+                                featureKey = AccessibilityHelper.FEATURE_FB_REELS,
+                                action = settingsViewModel::updateFacebookReelsBlocking
+                            )
+                        }
                     )
                 }
 
-                item { SectionHeading(stringResource(R.string.blocks_other_short), pro = true) }
+                item { SectionHeading(stringResource(R.string.blocks_other_short), pro = false) }
+                item {
+                    AddBlockRow(
+                        icon = Icons.Rounded.Block,
+                        iconTint = FocusColors.BlockedText,
+                        title = stringResource(R.string.blocks_blocked_apps_row),
+                        subtitle = pluralStringResource(
+                            R.plurals.settings_blocked_apps_count,
+                            settings.blockedAppsCount,
+                            settings.blockedAppsCount
+                        ),
+                        added = false,
+                        enabled = true,
+                        onToggle = { onNavigateToBlockedApps() },
+                        actionOnly = true
+                    )
+                }
                 item {
                     AddBlockRow(
                         icon = Icons.Rounded.Language,
                         iconTint = FocusColors.TextSecondary,
                         title = stringResource(R.string.blocks_websites_short),
+                        subtitle = pluralStringResource(
+                            R.plurals.blocks_website_count,
+                            settings.blockedWebsitesCount,
+                            settings.blockedWebsitesCount
+                        ),
                         added = false,
                         enabled = true,
                         onToggle = { onNavigateToWebsiteBlocker() },
                         actionOnly = true
                     )
                 }
+                item {
+                    val silencedAppsCount = (settings.preferences.blockedNotificationPackages +
+                        settings.preferences.alwaysBlockedNotificationPackages).size
+                    AddBlockRow(
+                        icon = Icons.Rounded.NotificationsOff,
+                        iconTint = FocusColors.CyanBlue,
+                        title = stringResource(R.string.blocks_notifications),
+                        subtitle = pluralStringResource(
+                            R.plurals.blocks_notification_apps,
+                            silencedAppsCount,
+                            silencedAppsCount
+                        ),
+                        added = false,
+                        enabled = true,
+                        onToggle = { showNotificationSheet = true },
+                        actionOnly = true
+                    )
+                }
 
-                item { SectionHeading(stringResource(R.string.blocks_strict_protections), pro = true) }
+                item { SectionHeading(stringResource(R.string.blocks_strict_protections), pro = false) }
                 item {
                     Surface(
                         color = FocusColors.SurfaceVariant,
@@ -298,21 +408,58 @@ fun BlocksScreen(
                                 body = stringResource(R.string.blocks_uninstall_body),
                                 checked = settings.preferences.isBlockUninstallEnabled,
                                 enabled = !settingsSaving,
-                                onCheckedChange = settingsViewModel::updateBlockUninstall
+                                onCheckedChange = { enabled ->
+                                    toggleWithAccessibility(
+                                        enabled = enabled,
+                                        titleRes = R.string.profile_uninstall,
+                                        reasonRes = R.string.profile_uninstall_permission,
+                                        featureKey = null,
+                                        action = settingsViewModel::updateBlockUninstall
+                                    )
+                                }
                             )
+                            if (settings.preferences.isBlockUninstallEnabled && !adminActive) {
+                                FocusActionRow(
+                                    stringResource(R.string.profile_activate_admin),
+                                    onClick = {
+                                        runCatching { adminLauncher.launch(settingsViewModel.getDeviceAdminIntent()) }
+                                            .onFailure {
+                                                Log.w("Blocks", "Unable to open device-admin settings", it)
+                                                localError = context.getString(R.string.profile_admin_error)
+                                            }
+                                    },
+                                    enabled = !settingsSaving
+                                )
+                            }
                             ProtectionRow(
                                 title = stringResource(R.string.blocks_split_title),
                                 body = stringResource(R.string.blocks_split_body),
                                 checked = settings.preferences.isBlockSplitScreenEnabled,
                                 enabled = !settingsSaving,
-                                onCheckedChange = settingsViewModel::updateBlockSplitScreen
+                                onCheckedChange = { enabled ->
+                                    toggleWithAccessibility(
+                                        enabled = enabled,
+                                        titleRes = R.string.protection_split_label,
+                                        reasonRes = R.string.session_sheet_split_reason,
+                                        featureKey = null,
+                                        action = settingsViewModel::updateBlockSplitScreen
+                                    )
+                                }
                             )
                             ProtectionRow(
                                 title = stringResource(R.string.blocks_floating_title),
                                 body = stringResource(R.string.blocks_floating_body),
                                 checked = settings.preferences.isBlockFloatingWindowEnabled,
                                 enabled = !settingsSaving,
-                                onCheckedChange = settingsViewModel::updateBlockFloatingWindow
+                                onCheckedChange = { enabled ->
+                                    toggleWithAccessibility(
+                                        enabled = enabled,
+                                        titleRes = R.string.protection_floating_label,
+                                        reasonRes = R.string.session_sheet_floating_reason,
+                                        featureKey = null,
+                                        action = settingsViewModel::updateBlockFloatingWindow
+                                    )
+                                }
                             )
                         }
                     }
@@ -344,6 +491,25 @@ fun BlocksScreen(
                 TextButton(onClick = { showHelp = false }) {
                     Text(stringResource(R.string.action_done))
                 }
+            }
+        )
+    }
+    if (showNotificationSheet) {
+        NotificationBlockerSheet(
+            sheetState = notificationSheetState,
+            onDismiss = { showNotificationSheet = false },
+            onRequestPermission = { FocusPermissionManager.openNotificationListenerSettings(context) }
+        )
+    }
+    accessibilityPrompt?.let { info ->
+        AccessibilityPermissionRequiredDialog(
+            featureTitle = info.title,
+            featureDescription = info.description,
+            featureKey = info.featureKey,
+            onDismissRequest = { accessibilityPrompt = null },
+            onPermissionGranted = {
+                info.onGranted()
+                accessibilityPrompt = null
             }
         )
     }
@@ -446,7 +612,30 @@ private fun ReferenceAppLimitRow(
                     fontSize = 13.sp
                 )
             }
-            if (!item.isStrictOverride) {
+            if (item.isStrictOverride) {
+                Row(
+                    modifier = Modifier
+                        .padding(end = 8.dp)
+                        .clip(CircleShape)
+                        .background(FocusColors.CoralWarning.copy(alpha = 0.14f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = FocusColors.CoralText,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        stringResource(R.string.blocks_locked_strict),
+                        color = FocusColors.CoralText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            } else {
                 Box {
                     androidx.compose.material3.IconButton(
                         onClick = { menuExpanded = true },
@@ -539,7 +728,8 @@ private fun AddBlockRow(
     added: Boolean,
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
-    actionOnly: Boolean = false
+    actionOnly: Boolean = false,
+    subtitle: String? = null
 ) {
     Surface(
         color = FocusColors.SurfaceVariant,
@@ -552,12 +742,20 @@ private fun AddBlockRow(
         ) {
             Icon(icon, null, tint = iconTint, modifier = Modifier.size(38.dp))
             Spacer(Modifier.width(14.dp))
-            Text(
-                title,
-                color = FocusColors.TextPrimary,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f)
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    title,
+                    color = FocusColors.TextPrimary,
+                    fontWeight = FontWeight.Medium
+                )
+                if (subtitle != null) {
+                    Text(
+                        subtitle,
+                        color = FocusColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+            }
             Button(
                 onClick = { if (actionOnly) onToggle(true) else onToggle(!added) },
                 enabled = enabled,

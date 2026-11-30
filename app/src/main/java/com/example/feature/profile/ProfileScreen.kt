@@ -90,6 +90,7 @@ fun ProfileScreen(
     onNavigateToHistory: () -> Unit,
     onNavigateToStudyChannels: () -> Unit,
     onNavigateToStrictMode: () -> Unit,
+    onNavigateToSettings: () -> Unit = {},
     onNavigateToAccount: () -> Unit,
     accountViewModel: AccountViewModel,
     onNavigateToOnboarding: () -> Unit = {},
@@ -253,6 +254,8 @@ fun ProfileScreen(
                     Icons.Rounded.SmartDisplay, onNavigateToStudyChannels, "profile_study_channels_row")
                 ProfileNavigationRow(stringResource(R.string.profile_strict), stringResource(R.string.profile_strict_body),
                     Icons.Rounded.Security, onNavigateToStrictMode, "profile_strict_mode_row")
+                ProfileNavigationRow(stringResource(R.string.settings_title), stringResource(R.string.settings_accessibility_body),
+                    Icons.Rounded.Shield, onNavigateToSettings, "profile_shield_settings_row")
                 Surface(color = FocusColors.Surface, shape = FocusShapes.card) {
                     FocusActionRow(stringResource(R.string.settings_accessibility), { AccessibilityHelper.openAccessibilitySettings(context) },
                         value = stringResource(if (state.isAccessibilityEnabled) R.string.settings_service_enabled else R.string.settings_service_disabled),

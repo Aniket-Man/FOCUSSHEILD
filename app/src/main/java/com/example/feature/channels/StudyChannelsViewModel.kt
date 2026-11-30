@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.entity.StudyChannelEntity
 import com.example.data.repository.StudyChannelRepository
-import com.example.feature.youtube.ai.YouTubeAiStudyClassifier
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,8 +25,6 @@ data class StudyChannelsUiState(
     val blockedChannels: List<StudyChannelEntity> = emptyList(),
     val totalAllowedCount: Int = 0,
     val totalBlockedCount: Int = 0,
-    val aiCallsSavedPercent: Int = 0,
-    val totalChannelChecks: Int = 0,
     val searchQuery: String = "",
     val isAddDialogVisible: Boolean = false,
     val feedbackMessage: String? = null
@@ -48,20 +45,13 @@ class StudyChannelsViewModel @Inject constructor(
     private val _isAddDialogVisible = MutableStateFlow(false)
     private val _feedbackMessage = MutableStateFlow<String?>(null)
 
-    init {
-        YouTubeAiStudyClassifier.warmUpModel()
-    }
-
     val uiState: StateFlow<StudyChannelsUiState> = combine(
         studyChannelRepository.allChannels,
         _selectedTab,
         _searchQuery,
         _isAddDialogVisible,
-        combine(
-            YouTubeAiStudyClassifier.aiGuardStats,
-            _feedbackMessage
-        ) { stats, feedback -> stats to feedback }
-    ) { allChannels, selectedTab, query, isAddVisible, (guardStats, feedback) ->
+        _feedbackMessage
+    ) { allChannels, selectedTab, query, isAddVisible, feedback ->
         val sortedAll = allChannels.sortedByDescending { it.createdAt }
         val allAllowed = sortedAll.filter { it.isApproved }
         val allBlocked = sortedAll.filter { !it.isApproved }
@@ -81,8 +71,6 @@ class StudyChannelsViewModel @Inject constructor(
             blockedChannels = allBlocked.filter(::matchesQuery),
             totalAllowedCount = allAllowed.size,
             totalBlockedCount = allBlocked.size,
-            aiCallsSavedPercent = guardStats.savedPercent,
-            totalChannelChecks = guardStats.totalChecks,
             searchQuery = query,
             isAddDialogVisible = isAddVisible,
             feedbackMessage = feedback
@@ -128,7 +116,7 @@ class StudyChannelsViewModel @Inject constructor(
     fun deleteChannel(channel: StudyChannelEntity) {
         viewModelScope.launch {
             studyChannelRepository.removeChannel(channel.id)
-            _feedbackMessage.value = "Removed ${channel.channelName} — AI will re-check on next visit"
+            _feedbackMessage.value = "Removed ${channel.channelName} from Study Channels"
         }
     }
 }

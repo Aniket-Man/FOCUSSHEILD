@@ -47,7 +47,7 @@ private val DEFAULT_QUICK_ACTIONS = listOf(
     QuickActionItem("3", "Blocked Apps", "Manage blocking", QuickActionType.BLOCKED_APPS),
     QuickActionItem("4", "App Limits", "Daily budgets", QuickActionType.APP_LIMITS),
     QuickActionItem("5", "Strict Mode", "Anti-cheating", QuickActionType.STRICT_MODE),
-    QuickActionItem("6", "Sessions", "View analytics", QuickActionType.SESSION_HISTORY)
+    QuickActionItem("6", "Sessions", "Session history", QuickActionType.SESSION_HISTORY)
 )
 
 private val DEFAULT_WEEKLY_BARS = listOf(0.04f, 0.04f, 0.04f, 0.04f, 0.04f, 0.04f, 0.04f)
@@ -178,25 +178,28 @@ class HomeViewModel(
 
         // Sync Today's Plan directly from the Planner's active schedules for today (merged with any existing today plan rows)
         val nowMillis = System.currentTimeMillis()
-        val todayDayAbbr = java.text.SimpleDateFormat("EEE", java.util.Locale.ENGLISH)
-            .format(java.util.Date(nowMillis)).uppercase(java.util.Locale.ENGLISH)
-        val todayDateStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+        val todayDateStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
             .format(java.util.Date(nowMillis))
+        val todayCalDay = java.util.Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+        }.get(java.util.Calendar.DAY_OF_WEEK)
         val existingById = bundle.todayPlans.associateBy { it.id }
 
-        val schedulePlansForToday = bundle.focusSchedules.filter { entity ->
+        val schedulesForToday = bundle.focusSchedules.filter { entity ->
             if (!entity.isEnabled) return@filter false
             if (!entity.repeatEnabled && entity.scheduledDateMillis > 0L) {
-                val schedDateStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+                val schedDateStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
                     .format(java.util.Date(entity.scheduledDateMillis))
                 schedDateStr == todayDateStr
             } else {
-                val days = entity.daysOfWeek.uppercase(java.util.Locale.ENGLISH)
-                days.contains(todayDayAbbr) || days.contains("DAILY") || days.isEmpty() ||
-                    (days.contains("MON - FRI") && (todayDayAbbr in listOf("MON", "TUE", "WED", "THU", "FRI"))) ||
-                    (days.contains("WEEKENDS") && (todayDayAbbr in listOf("SAT", "SUN")))
+                val parsedDays = com.example.feature.session.notification.ScheduleTime
+                    .parseDaysOfWeekOrNull(entity.daysOfWeek)
+                parsedDays?.contains(todayCalDay) == true
             }
-        }.map { schedule ->
+        }
+        val schedulesById = schedulesForToday.associateBy { it.id }
+
+        val schedulePlansForToday = schedulesForToday.map { schedule ->
             val existing = existingById[schedule.id]
             val startMins = StudyPlanRepository.parseTimeToMinutes(schedule.startTime)
             val endMins = StudyPlanRepository.parseTimeToMinutes(schedule.endTime)
@@ -250,6 +253,26 @@ class HomeViewModel(
                 }
             }
 
+            val srcSchedule = schedulesById[plan.id]
+            val scheduledBounds = if (srcSchedule != null) {
+                com.example.feature.session.notification.ScheduleValidation.activeWindowBoundsMillis(srcSchedule, nowMillis)
+                    ?: com.example.feature.session.notification.ScheduleValidation.resolveWindowBoundsForDate(srcSchedule, nowMillis)
+                        ?.takeIf { nowMillis < it.endMillis }
+            } else null
+            val scheduledEndMillis = scheduledBounds?.endMillis ?: 0L
+            val effectiveDurationMins = if (scheduledBounds != null && nowMillis < scheduledBounds.endMillis) {
+                val effectiveStart = maxOf(nowMillis, scheduledBounds.startMillis)
+                (((scheduledBounds.endMillis - effectiveStart) + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+            } else {
+                plan.plannedDurationMinutes
+            }
+            val blockedPkgs = srcSchedule?.blockedAppPackages
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotBlank() }
+                ?.toSet()
+                ?: emptySet()
+
             StudyPlanItem(
                 id = plan.id,
                 subject = plan.subjectName,
@@ -259,12 +282,16 @@ class HomeViewModel(
                 isCompleted = plan.isCompleted,
                 startTime = plan.startTime,
                 endTime = plan.endTime,
-                durationMinutes = plan.plannedDurationMinutes,
+                durationMinutes = effectiveDurationMins,
                 timeRangeFormatted = "${plan.startTime} – ${plan.endTime}",
                 status = plan.status,
                 notes = plan.notes,
                 hasOverlap = overlappingIds.contains(plan.id),
-                targetDate = plan.targetDate
+                targetDate = plan.targetDate,
+                scheduledEndTimeMillis = scheduledEndMillis,
+                blockedAppPackages = blockedPkgs,
+                breakMinutes = srcSchedule?.breakMinutes ?: 5,
+                blockNotifications = srcSchedule?.blockNotifications ?: false
             )
         }
 

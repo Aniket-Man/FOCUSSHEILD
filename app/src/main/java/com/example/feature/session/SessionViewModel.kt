@@ -51,9 +51,12 @@ data class SessionSetupState(
     val browserOption: SpecialAppOption = SpecialAppOption.BLOCK_COMPLETELY,
     val isDistractingMasterEnabled: Boolean = true,
     val blockedAppPackages: Set<String> = emptySet(),
+    val permanentBlockedPackages: Set<String> = emptySet(),
     val isYouTubeStudyModeEnabled: Boolean = false,
+    val blockYouTubeShorts: Boolean = true,
+    val blockYouTubeHomeFeed: Boolean = true,
     val isBrowserStudyModeEnabled: Boolean = false,
-    val isBlockHomeScreenEnabled: Boolean = false,
+    val blockAdultWebsites: Boolean = false,
     val isBlockUninstallEnabled: Boolean = false,
     val isBlockSplitScreenEnabled: Boolean = false,
     val isBlockFloatingWindowEnabled: Boolean = false,
@@ -105,6 +108,10 @@ data class ActiveSessionUiState(
     val isBreakActive: Boolean = false,
     val activeBreak: ManualBreakInfo? = null,
     val breakRemainingFormatted: String = "00:00",
+    val breakProgress: Float = 0f,
+    val defaultBreakMinutes: Int = 5,
+    val maxBreaks: Int = Int.MAX_VALUE,
+    val breaksTaken: Int = 0,
     val totalBreakDurationMillis: Long = 0L,
     // Formatted metrics for summary
     val elapsedDurationFormatted: String = "00:00:00"
@@ -192,32 +199,50 @@ class SessionViewModel(
             }
         }
         // Take one default snapshot. After setup opens, its app choices are session-scoped and
-        // must not be overwritten by later repository emissions.
+        // must not be overwritten by later repository emissions (except always-blocked permanent apps).
         viewModelScope.launch {
             try {
                 val prefs = FocusShieldApp.instance.preferencesRepository.preferencesFlow.first()
                 applyProtectionPreferences(prefs)
                 _setupState.update { it.copy(isLoadingPreferences = true) }
-                val packages = FocusShieldApp.instance.blockedAppRepository.enabledBlockedApps
+                val permanentPackages = FocusShieldApp.instance.blockedAppRepository.enabledBlockedApps
                     .first()
                     .mapTo(mutableSetOf()) { it.packageName }
+                val appLimitPackages = runCatching {
+                    FocusShieldApp.instance.appLimitRepository.getAllLimits()
+                        .filter { it.isEnabled }
+                        .mapTo(mutableSetOf()) { it.packageName }
+                }.getOrElse { mutableSetOf() }
+                val initialPackages = permanentPackages + appLimitPackages
                 _setupState.update { state ->
                     if (state.planId != null) {
-                        state.copy(isLoadingPreferences = false)
+                        state.copy(
+                            permanentBlockedPackages = permanentPackages,
+                            blockedAppPackages = state.blockedAppPackages + permanentPackages,
+                            isLoadingPreferences = false
+                        )
                     } else {
                         val studyMode = prefs.isStudyChannelsDefault
+                        val shortsEnabled = studyMode ||
+                            prefs.isYouTubeShortsBlockingEnabled ||
+                            prefs.isShortsReelsAlwaysBlocked
                         state.copy(
-                            blockedAppPackages = packages,
-                            isAppBlockingEnabled = prefs.isAppBlockingDefault || packages.isNotEmpty() || studyMode,
+                            blockedAppPackages = initialPackages,
+                            permanentBlockedPackages = permanentPackages,
+                            isAppBlockingEnabled = prefs.isAppBlockingDefault || initialPackages.isNotEmpty() || studyMode,
                             isYouTubeStudyModeEnabled = studyMode,
+                            blockYouTubeShorts = shortsEnabled,
+                            blockYouTubeHomeFeed = studyMode,
                             isStudyChannelsEnabled = studyMode,
+                            blockNotifications = prefs.isBlockNotificationsEnabled,
+                            blockAdultWebsites = prefs.isAutoAdultWebsiteBlockingEnabled,
                             isLoadingPreferences = false,
                             youtubeOption = when {
                                 studyMode -> SpecialAppOption.STUDY_MODE
-                                YOUTUBE_PACKAGE in packages -> SpecialAppOption.BLOCK_COMPLETELY
+                                YOUTUBE_PACKAGE in initialPackages -> SpecialAppOption.BLOCK_COMPLETELY
                                 else -> SpecialAppOption.ALLOW_COMPLETELY
                             },
-                            browserOption = if (packages.any(com.example.core.detector.BrowserUrlDetector::isBrowserPackage)) {
+                            browserOption = if (initialPackages.any(com.example.core.detector.BrowserUrlDetector::isBrowserPackage)) {
                                 SpecialAppOption.BLOCK_COMPLETELY
                             } else {
                                 SpecialAppOption.ALLOW_COMPLETELY
@@ -232,17 +257,38 @@ class SessionViewModel(
             }
         }
 
+        // Keep permanently blocked apps (managed in Blocks tab) reflected as locked during setup.
+        viewModelScope.launch {
+            try {
+                FocusShieldApp.instance.blockedAppRepository.enabledBlockedApps.collectLatest { enabledApps ->
+                    val permanent = enabledApps.mapTo(mutableSetOf()) { it.packageName }
+                    _setupState.update { state ->
+                        val removedPermanent = state.permanentBlockedPackages - permanent
+                        state.copy(
+                            permanentBlockedPackages = permanent,
+                            blockedAppPackages = (state.blockedAppPackages - removedPermanent) + permanent
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                // Ignore in isolated unit test environments without Application context
+            }
+        }
+
         // When natural completion occurs (e.g. Timer 0 reached, Pomodoro cycles complete),
         // prepare session summary data for the post-session review screen so the user can review
         // and choose to Save or Don't Save.
         viewModelScope.launch {
             sessionManager.activeSession.collectLatest { session ->
                 if (session != null && session.state == SessionState.COMPLETED) {
-                    val summary = buildSummaryData(session, isCompleted = true, isCancelled = false)
-                    cachePendingSessionSummary(summary)
-                    fetchDistractionsBlockedCountAsync(session.id)
+                    if (_pendingSessionSummary.value?.sessionId != session.id) {
+                        val summary = buildSummaryData(session, isCompleted = true, isCancelled = false)
+                        cachePendingSessionSummary(summary)
+                        fetchDistractionsBlockedCountAsync(session.id)
+                    }
                     try {
                         val context = FocusShieldApp.instance
+                        com.example.feature.session.engine.StrictModeEngine.instance.onSessionCompleted(context)
                         sessionManager.clearActiveSessionFromDisk(context)
                         com.example.feature.session.service.FocusSessionForegroundService.stop(context)
                     } catch (e: Exception) { }
@@ -299,6 +345,10 @@ class SessionViewModel(
             val breakInfo = session.manualBreak
             val isBreakActive = breakInfo?.isActive == true
             val breakRemainingMillis = breakInfo?.calculateRemainingMillis(System.currentTimeMillis()) ?: 0L
+            val breakTotalMillis = breakInfo?.requestedDurationMillis ?: 0L
+            val breakProgress = if (breakTotalMillis > 0L) {
+                ((breakTotalMillis - breakRemainingMillis).toFloat() / breakTotalMillis.toFloat()).coerceIn(0f, 1f)
+            } else 0f
             val breakDisplay = TimeFormatter.formatDigital(breakRemainingMillis, alwaysShowHours = false)
 
             ActiveSessionUiState(
@@ -325,6 +375,10 @@ class SessionViewModel(
                 isBreakActive = isBreakActive,
                 activeBreak = breakInfo,
                 breakRemainingFormatted = breakDisplay,
+                breakProgress = breakProgress,
+                defaultBreakMinutes = session.defaultBreakMinutes,
+                maxBreaks = session.maxBreaks,
+                breaksTaken = session.breaksTaken,
                 totalBreakDurationMillis = session.totalBreakDurationMillis,
                 elapsedDurationFormatted = TimeFormatter.formatDigital(session.elapsedDurationMillis, true)
             )
@@ -395,7 +449,9 @@ class SessionViewModel(
         blockNotifications: Boolean = false
     ) {
         _setupState.update {
-            val effectiveBlocked = blockedAppPackages
+            val effectiveBlocked = blockedAppPackages + it.permanentBlockedPackages
+            val youtubeBlocked = YOUTUBE_PACKAGE in effectiveBlocked
+            val studyChannelsOn = !youtubeBlocked && it.isStudyChannelsEnabled
             it.copy(
                 selectedMode = SessionMode.TIMER,
                 selectedSubject = subjectName,
@@ -404,7 +460,20 @@ class SessionViewModel(
                 numberOfBreaks = if (breakMinutes > 0) 1 else 0,
                 breakDurationMinutes = breakMinutes.coerceAtLeast(1),
                 blockedAppPackages = effectiveBlocked,
-                isAppBlockingEnabled = effectiveBlocked.isNotEmpty(),
+                isAppBlockingEnabled = effectiveBlocked.isNotEmpty() || studyChannelsOn,
+                youtubeOption = when {
+                    youtubeBlocked -> SpecialAppOption.BLOCK_COMPLETELY
+                    studyChannelsOn -> SpecialAppOption.STUDY_MODE
+                    else -> SpecialAppOption.ALLOW_COMPLETELY
+                },
+                isYouTubeStudyModeEnabled = studyChannelsOn,
+                isStudyChannelsEnabled = studyChannelsOn,
+                browserOption = if (effectiveBlocked.any(com.example.core.detector.BrowserUrlDetector::isBrowserPackage)) {
+                    SpecialAppOption.BLOCK_COMPLETELY
+                } else {
+                    SpecialAppOption.ALLOW_COMPLETELY
+                },
+                isBrowserStudyModeEnabled = false,
                 blockNotifications = blockNotifications,
                 sessionGoal = notes,
                 planId = planId,
@@ -535,14 +604,22 @@ class SessionViewModel(
     }
 
     fun toggleAppBlocking(enabled: Boolean) {
-        changeProtection(weakening = !enabled) {
-            FocusShieldApp.instance.preferencesRepository.updateAppBlockingDefault(enabled)
-            _setupState.update { it.copy(isAppBlockingEnabled = enabled) }
-        }
+        _setupState.update { it.copy(isAppBlockingEnabled = enabled, validationError = null) }
     }
 
     fun toggleStrictMode(enabled: Boolean) {
         changeProtection(weakening = !enabled) { FocusShieldApp.instance.preferencesRepository.updateStrictModeDefault(enabled) }
+    }
+
+    /** Session-scoped strict mode toggle (does not mutate global protection defaults). */
+    fun toggleSessionStrictMode(enabled: Boolean) {
+        _setupState.update {
+            it.copy(
+                isStrictModeEnabled = enabled,
+                strictModeConfig = it.strictModeConfig.copy(enabled = enabled),
+                validationError = null
+            )
+        }
     }
 
     fun updateStrictModeConfig(config: StrictModeConfig) {
@@ -551,21 +628,23 @@ class SessionViewModel(
     }
 
     fun toggleStudyChannels(enabled: Boolean) {
-        changeProtection(weakening = !enabled) {
-            FocusShieldApp.instance.preferencesRepository.updateStudyChannelsDefault(enabled)
-            _setupState.update {
-                it.copy(
-                    isStudyChannelsEnabled = enabled,
-                    isYouTubeStudyModeEnabled = enabled,
-                    youtubeOption = if (enabled) SpecialAppOption.STUDY_MODE else SpecialAppOption.BLOCK_COMPLETELY,
-                    blockedAppPackages = if (enabled) {
-                        it.blockedAppPackages - YOUTUBE_PACKAGE
-                    } else {
-                        it.blockedAppPackages + YOUTUBE_PACKAGE
-                    },
-                    isAppBlockingEnabled = if (enabled) true else it.isAppBlockingEnabled
-                )
+        _setupState.update {
+            val nextYoutubeOption = if (enabled) SpecialAppOption.STUDY_MODE else SpecialAppOption.BLOCK_COMPLETELY
+            val nextBlocked = if (enabled) {
+                (it.blockedAppPackages - YOUTUBE_PACKAGE) + it.permanentBlockedPackages
+            } else {
+                it.blockedAppPackages + YOUTUBE_PACKAGE
             }
+            it.copy(
+                isStudyChannelsEnabled = enabled,
+                isYouTubeStudyModeEnabled = enabled,
+                blockYouTubeShorts = if (enabled) true else it.blockYouTubeShorts,
+                blockYouTubeHomeFeed = if (enabled) true else it.blockYouTubeHomeFeed,
+                youtubeOption = nextYoutubeOption,
+                blockedAppPackages = nextBlocked,
+                isAppBlockingEnabled = if (enabled) true else it.isAppBlockingEnabled,
+                validationError = null
+            )
         }
     }
 
@@ -580,76 +659,55 @@ class SessionViewModel(
     fun setYoutubeOption(option: SpecialAppOption) {
         val isStudyMode = (option == SpecialAppOption.STUDY_MODE)
         _setupState.update {
+            val updatedBlocked = when (option) {
+                SpecialAppOption.BLOCK_COMPLETELY -> it.blockedAppPackages + YOUTUBE_PACKAGE
+                SpecialAppOption.ALLOW_COMPLETELY,
+                SpecialAppOption.STUDY_MODE -> (it.blockedAppPackages - YOUTUBE_PACKAGE) + it.permanentBlockedPackages
+            }
             it.copy(
                 youtubeOption = option,
                 isYouTubeStudyModeEnabled = isStudyMode,
                 isStudyChannelsEnabled = isStudyMode,
+                blockYouTubeShorts = if (isStudyMode && !it.isYouTubeStudyModeEnabled) true else it.blockYouTubeShorts,
+                blockYouTubeHomeFeed = if (isStudyMode && !it.isYouTubeStudyModeEnabled) true else it.blockYouTubeHomeFeed,
                 isAppBlockingEnabled = if (option != SpecialAppOption.ALLOW_COMPLETELY) true else it.isAppBlockingEnabled,
-                blockedAppPackages = if (option == SpecialAppOption.BLOCK_COMPLETELY) {
-                    it.blockedAppPackages + YOUTUBE_PACKAGE
-                } else {
-                    it.blockedAppPackages - YOUTUBE_PACKAGE
-                }
+                blockedAppPackages = updatedBlocked,
+                validationError = null
             )
         }
     }
 
+    fun toggleYouTubeBlockShorts(enabled: Boolean) {
+        _setupState.update { it.copy(blockYouTubeShorts = enabled, validationError = null) }
+    }
+
+    fun toggleYouTubeBlockHomeFeed(enabled: Boolean) {
+        _setupState.update { it.copy(blockYouTubeHomeFeed = enabled, validationError = null) }
+    }
+
     fun setBrowserOption(option: SpecialAppOption) {
-        val previous = _setupState.value
         val isStudyMode = (option == SpecialAppOption.STUDY_MODE)
         _setupState.update {
+            val updatedBlocked = when (option) {
+                SpecialAppOption.BLOCK_COMPLETELY ->
+                    it.blockedAppPackages + com.example.core.detector.BrowserUrlDetector.KNOWN_BROWSER_PACKAGES
+                SpecialAppOption.ALLOW_COMPLETELY,
+                SpecialAppOption.STUDY_MODE ->
+                    (it.blockedAppPackages - com.example.core.detector.BrowserUrlDetector.KNOWN_BROWSER_PACKAGES) +
+                        it.permanentBlockedPackages
+            }
             it.copy(
                 browserOption = option,
                 isBrowserStudyModeEnabled = isStudyMode,
                 isAppBlockingEnabled = if (option != SpecialAppOption.ALLOW_COMPLETELY) true else it.isAppBlockingEnabled,
-                blockedAppPackages = if (option == SpecialAppOption.BLOCK_COMPLETELY) {
-                    it.blockedAppPackages + com.example.core.detector.BrowserUrlDetector.KNOWN_BROWSER_PACKAGES
-                } else {
-                    it.blockedAppPackages - com.example.core.detector.BrowserUrlDetector.KNOWN_BROWSER_PACKAGES
-                },
+                blockedAppPackages = updatedBlocked,
                 validationError = null
-            )
-        }
-        if (isStudyMode) {
-            persistBrowserStudyProtection(
-                attemptedOption = option,
-                previousOption = previous.browserOption,
-                previousEnabled = previous.isBrowserStudyModeEnabled
             )
         }
     }
 
-    private fun persistBrowserStudyProtection(
-        attemptedOption: SpecialAppOption,
-        previousOption: SpecialAppOption,
-        previousEnabled: Boolean
-    ) {
-        viewModelScope.launch {
-            try {
-                FocusShieldApp.instance.preferencesRepository
-                    .updateWebsiteBlockingDefaults(autoAdult = true, manual = true)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (exception: Exception) {
-                android.util.Log.e("SessionViewModel", "Unable to enable browser study protection", exception)
-                _setupState.update { state ->
-                    // Only undo the state this write belongs to; a newer toggle must win.
-                    if (state.browserOption == attemptedOption && state.isBrowserStudyModeEnabled) {
-                        state.copy(
-                            browserOption = previousOption,
-                            isBrowserStudyModeEnabled = previousEnabled,
-                            validationError = FocusShieldApp.instance
-                                .getString(R.string.session_browser_study_error)
-                        )
-                    } else {
-                        state.copy(
-                            validationError = FocusShieldApp.instance
-                                .getString(R.string.session_browser_study_error)
-                        )
-                    }
-                }
-            }
-        }
+    fun toggleBlockAdultWebsites(enabled: Boolean) {
+        _setupState.update { it.copy(blockAdultWebsites = enabled, validationError = null) }
     }
 
     fun toggleDistractingMaster(enabled: Boolean, allAppPackages: Set<String>) {
@@ -657,7 +715,7 @@ class SessionViewModel(
             val newBlocked = if (enabled) {
                 it.blockedAppPackages + allAppPackages
             } else {
-                it.blockedAppPackages - allAppPackages
+                (it.blockedAppPackages - allAppPackages) + it.permanentBlockedPackages
             }
             it.copy(
                 isDistractingMasterEnabled = enabled,
@@ -667,8 +725,25 @@ class SessionViewModel(
         }
     }
 
+    fun toggleAppGroupBlocked(enabled: Boolean, groupPackages: Set<String>) {
+        _setupState.update {
+            val newBlocked = if (enabled) {
+                it.blockedAppPackages + groupPackages
+            } else {
+                (it.blockedAppPackages - groupPackages) + it.permanentBlockedPackages
+            }
+            it.copy(
+                blockedAppPackages = newBlocked,
+                isAppBlockingEnabled = if (enabled) true else it.isAppBlockingEnabled
+            )
+        }
+    }
+
     fun toggleAppBlocked(packageName: String, isBlocked: Boolean) {
         _setupState.update {
+            if (!isBlocked && packageName in it.permanentBlockedPackages) {
+                return@update it
+            }
             val updated = if (isBlocked) {
                 it.blockedAppPackages + packageName
             } else {
@@ -686,31 +761,7 @@ class SessionViewModel(
     }
 
     fun toggleBrowserStudyMode(enabled: Boolean) {
-        val previous = _setupState.value
-        val newOpt = if (enabled) SpecialAppOption.STUDY_MODE else SpecialAppOption.BLOCK_COMPLETELY
-        _setupState.update {
-            it.copy(
-                isBrowserStudyModeEnabled = enabled,
-                browserOption = newOpt,
-                blockedAppPackages = if (enabled) {
-                    it.blockedAppPackages - com.example.core.detector.BrowserUrlDetector.KNOWN_BROWSER_PACKAGES
-                } else {
-                    it.blockedAppPackages + com.example.core.detector.BrowserUrlDetector.KNOWN_BROWSER_PACKAGES
-                },
-                validationError = null
-            )
-        }
-        if (enabled) {
-            persistBrowserStudyProtection(
-                attemptedOption = newOpt,
-                previousOption = previous.browserOption,
-                previousEnabled = previous.isBrowserStudyModeEnabled
-            )
-        }
-    }
-
-    fun toggleBlockHomeScreen(enabled: Boolean) {
-        _setupState.update { it.copy(isBlockHomeScreenEnabled = enabled) }
+        setBrowserOption(if (enabled) SpecialAppOption.STUDY_MODE else SpecialAppOption.BLOCK_COMPLETELY)
     }
 
     fun toggleBlockNotifications(enabled: Boolean) {
@@ -718,16 +769,17 @@ class SessionViewModel(
     }
 
     fun toggleBlockUninstall(enabled: Boolean) {
+        if (enabled) {
+            val engine = com.example.core.engine.AntiUninstallEngine.getInstance(
+                FocusShieldApp.instance.applicationContext
+            )
+            if (!engine.isDeviceAdminActive()) {
+                _pendingDeviceAdminRequest.value = true
+                return
+            }
+        }
         changeProtection(weakening = !enabled) {
-                FocusShieldApp.instance.preferencesRepository.updateBlockUninstall(enabled)
-                if (enabled) {
-                    val engine = com.example.core.engine.AntiUninstallEngine.getInstance(
-                        FocusShieldApp.instance.applicationContext
-                    )
-                    if (!engine.isDeviceAdminActive()) {
-                        _pendingDeviceAdminRequest.value = true
-                    }
-                }
+            FocusShieldApp.instance.preferencesRepository.updateBlockUninstall(enabled)
         }
     }
 
@@ -755,6 +807,14 @@ class SessionViewModel(
 
     fun onDeviceAdminRequestResult() {
         _pendingDeviceAdminRequest.value = false
+        val engine = com.example.core.engine.AntiUninstallEngine.getInstance(
+            FocusShieldApp.instance.applicationContext
+        )
+        if (engine.isDeviceAdminActive()) {
+            changeProtection(weakening = false) {
+                FocusShieldApp.instance.preferencesRepository.updateBlockUninstall(true)
+            }
+        }
     }
 
     fun toggleBlockSplitScreen(enabled: Boolean) {
@@ -810,6 +870,7 @@ class SessionViewModel(
             SessionMode.STOPWATCH -> 0L
         }
 
+        val effectiveBlocked = state.blockedAppPackages + state.permanentBlockedPackages
         val result = sessionManager.startSession(
             mode = state.selectedMode,
             subject = state.selectedSubject,
@@ -822,10 +883,14 @@ class SessionViewModel(
             strictModeConfig = state.strictModeConfig.copy(enabled = effectiveStrictMode),
             isStudyChannels = state.isStudyChannelsEnabled,
             isBrowserStudyMode = state.isBrowserStudyModeEnabled,
-            blockedAppPackages = state.blockedAppPackages,
+            blockYouTubeShorts = state.blockYouTubeShorts,
+            blockYouTubeHomeFeed = state.blockYouTubeHomeFeed,
+            blockAdultWebsites = state.blockAdultWebsites,
+            blockedAppPackages = effectiveBlocked,
             blockNotifications = state.blockNotifications,
-            defaultBreakMinutes = if (state.numberOfBreaks > 0) state.breakDurationMinutes else 0,
-            scheduledEndTimeMillis = effectiveScheduledEndTime
+            defaultBreakMinutes = state.breakDurationMinutes.coerceAtLeast(1),
+            scheduledEndTimeMillis = effectiveScheduledEndTime,
+            maxBreaks = if (state.selectedMode != SessionMode.POMODORO) state.numberOfBreaks else Int.MAX_VALUE
         )
 
         return result.fold(
@@ -938,7 +1003,7 @@ class SessionViewModel(
             sessionManager.clearActiveSessionFromDisk(context)
             com.example.feature.session.service.FocusSessionForegroundService.stop(context)
         } catch (e: Exception) { }
-        if (current != null) {
+        if (current != null && _pendingSessionSummary.value?.sessionId != current.id) {
             // Build summary data for user review and explicit Save/Don't Save decision
             val summary = buildSummaryData(current, isCompleted = true, isCancelled = false)
             cachePendingSessionSummary(summary)
@@ -1122,6 +1187,18 @@ class SessionViewModel(
             }
         }
         sessionManager.resetToIdle()
+        _setupState.update {
+            it.copy(
+                planId = null,
+                selectedSubject = "",
+                selectedTopic = "",
+                sessionGoal = "",
+                startTime = "",
+                endTime = "",
+                scheduledEndTimeMillis = 0L,
+                validationError = null
+            )
+        }
         try {
             val context = FocusShieldApp.instance
             sessionManager.clearActiveSessionFromDisk(context)

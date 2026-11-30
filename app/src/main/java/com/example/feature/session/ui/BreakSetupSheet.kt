@@ -90,7 +90,7 @@ fun BreakSetupSheet(
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(48.dp)
                         .testTag("break_setup_back_button")
                 ) {
                     Icon(

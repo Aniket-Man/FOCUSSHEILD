@@ -887,7 +887,18 @@ object YouTubeNodeExtractor {
                     d.startsWith("Video quality", ignoreCase = true) ||
                     d.startsWith("Quality", ignoreCase = true) ||
                     d.startsWith("Captions", ignoreCase = true) ||
-                    d.startsWith("Subtitles", ignoreCase = true)
+                    d.startsWith("Subtitles", ignoreCase = true) ||
+                    d.startsWith("Like ", ignoreCase = true) ||
+                    d.startsWith("Dislike ", ignoreCase = true) ||
+                    d.startsWith("Subscribe to ", ignoreCase = true) ||
+                    d.startsWith("Subscribed to ", ignoreCase = true) ||
+                    d.equals("Like", ignoreCase = true) ||
+                    d.equals("Dislike", ignoreCase = true) ||
+                    d.equals("Share", ignoreCase = true) ||
+                    d.equals("Save", ignoreCase = true) ||
+                    d.equals("Save to playlist", ignoreCase = true) ||
+                    d.equals("Comments", ignoreCase = true) ||
+                    d.equals("Description", ignoreCase = true)
                 ) {
                     return true
                 }
@@ -1491,43 +1502,5 @@ object YouTubeNodeExtractor {
             }
         } catch (_: Exception) {}
         return false
-    }
-
-    /**
-     * Extracts up to 5 visible video card (title, channelName) pairs on YouTube Search Results
-     * or Channel pages in a bounded BFS pass (max 120 nodes) so [YouTubeAiStudyClassifier]
-     * can speculatively pre-warm verdicts in the background before the user taps a video.
-     */
-    fun extractVisibleSearchCandidateTitles(rootNode: AccessibilityNodeInfo?): List<Pair<String, String?>> {
-        if (rootNode == null) return emptyList()
-        val results = mutableListOf<Pair<String, String?>>()
-        try {
-            val queue = ArrayDeque<AccessibilityNodeInfo>()
-            queue.add(rootNode)
-            var visited = 0
-            val marker = " - Go to channel - "
-            while (queue.isNotEmpty() && visited < 120 && results.size < 5) {
-                val node = queue.removeFirst()
-                visited++
-                val desc = node.contentDescription?.toString()?.trim() ?: ""
-                if (desc.isNotEmpty()) {
-                    val idx = desc.indexOf(marker, ignoreCase = true)
-                    if (idx > 3) {
-                        val beforeMarker = desc.substring(0, idx).trim()
-                        val afterMarker = desc.substring(idx + marker.length).trim()
-                        val channelPart = cleanChannelName(afterMarker.substringBefore(" - ").trim())
-                        val titlePart = beforeMarker.substringBeforeLast(" - ").trim().ifEmpty { beforeMarker }
-                        if (titlePart.length >= 5 && results.none { it.first.equals(titlePart, ignoreCase = true) }) {
-                            results.add(titlePart to channelPart)
-                        }
-                    }
-                }
-                for (i in 0 until node.childCount) {
-                    val child = try { node.getChild(i) } catch (_: Exception) { null }
-                    if (child != null) queue.add(child)
-                }
-            }
-        } catch (_: Exception) {}
-        return results
     }
 }

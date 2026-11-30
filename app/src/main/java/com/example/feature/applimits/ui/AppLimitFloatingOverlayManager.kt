@@ -17,6 +17,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.example.R
@@ -417,7 +418,24 @@ object AppLimitFloatingOverlayManager {
                 rebuildTopRightAction()
             }
         )
-        sheet.addView(contentWrapper)
+        val maxScrollHeight = (context.resources.displayMetrics.heightPixels * 0.72f).toInt()
+        val scrollContainer = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                if (v.height > maxScrollHeight) {
+                    v.layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        maxScrollHeight
+                    )
+                }
+            }
+        }
+        scrollContainer.addView(contentWrapper)
+        sheet.addView(scrollContainer)
 
         root.addView(sheet)
         return root
@@ -752,7 +770,7 @@ object AppLimitFloatingOverlayManager {
                         onCancel()
                         return@launch
                     }
-                    val success = AppLimitManager.instance.leaveBlockForToday(packageName, alsoDisableLimit = true)
+                    val success = AppLimitManager.instance.leaveBlockForToday(packageName, alsoDisableLimit = false)
                     if (success) {
                         // Match the full-screen blocker: quitting a limit ends the current streak.
                         AppLimitStrictModeEngine.instance.onUserQuitLimit(packageName)
@@ -1216,10 +1234,10 @@ object AppLimitFloatingOverlayManager {
                 try {
                     val activePkg = com.example.core.accessibility.FocusAccessibilityService.instance
                         ?.rootInActiveWindow?.packageName?.toString()
-                    if (activePkg == null || activePkg != dismissedPackage) {
+                    if (!activePkg.isNullOrBlank() && activePkg != dismissedPackage) {
                         AppLimitManager.instance.onUserLeftDismissedApp(
                             dismissedPackage = dismissedPackage,
-                            observedPackage = activePkg?.takeIf { it.isNotBlank() } ?: "com.android.launcher3"
+                            observedPackage = activePkg
                         )
                     }
                 } catch (_: Exception) {}

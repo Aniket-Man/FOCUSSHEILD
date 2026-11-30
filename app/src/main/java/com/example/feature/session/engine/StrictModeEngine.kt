@@ -85,6 +85,26 @@ class StrictModeEngine private constructor() {
     }
 
     /**
+     * Adjusts an active Strict Mode lock deadline (e.g., extending during a break and trimming unused remainder).
+     */
+    fun adjustStrictMode(context: Context, deltaMillis: Long) {
+        if (!isStrictActive || deltaMillis == 0L) return
+        val nowRealtime = SystemClock.elapsedRealtime()
+        val nowWall = System.currentTimeMillis()
+        targetElapsedRealtime = (targetElapsedRealtime + deltaMillis).coerceAtLeast(nowRealtime)
+        val newRemaining = (targetElapsedRealtime - nowRealtime).coerceAtLeast(0L)
+        try {
+            val prefs = context.getSharedPreferences("strict_mode_prefs", Context.MODE_PRIVATE)
+            prefs.edit()
+                .putLong("target_elapsed_realtime", targetElapsedRealtime)
+                .putLong("wall_clock_target", nowWall + newRemaining)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(tag, "Failed to update strict mode prefs", e)
+        }
+    }
+
+    /**
      * Releases strict mode when the session naturally and fully completes.
      */
     fun onSessionCompleted(context: Context) {

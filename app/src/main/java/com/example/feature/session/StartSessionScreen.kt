@@ -66,7 +66,8 @@ fun StartSessionScreen(
     onNavigateBack: () -> Unit,
     onNavigateToModeSelection: () -> Unit,
     onNavigateToSetup: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onNavigateToActiveSession: () -> Unit = onNavigateToSetup
 ) {
     val uiState by viewModel.setupState.collectAsStateWithLifecycle()
     var showSetupSheet by remember { mutableStateOf(true) }
@@ -80,7 +81,7 @@ fun StartSessionScreen(
             },
             onStartFocus = {
                 showSetupSheet = false
-                onNavigateToSetup()
+                onNavigateToActiveSession()
             }
         )
     }

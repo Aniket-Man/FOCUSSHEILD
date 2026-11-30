@@ -28,6 +28,7 @@ data class FocusProtectionState(
     val blockedChannelIds: Set<String> = emptySet(),
     val blockedChannelNames: Set<String> = emptySet(),
     val blockShorts: Boolean = true,
+    val blockHomeFeed: Boolean = true,
     val blockUnknownContent: Boolean = true,
     val isBrowserStudyModeEnabled: Boolean = false
 ) {
@@ -168,8 +169,10 @@ object ProtectionPolicy {
         }
 
         // YouTube Study Mode IS ENABLED (Takes priority over generic block list):
-        // Rule A: Shorts are ALWAYS blocked unconditionally, even from approved channels
-        if (youtubeResult?.isShort == true || youtubeResult?.contentType == YouTubeContentType.SHORT) {
+        // Rule A: Shorts are blocked whenever Block Shorts is enabled
+        if (state.blockShorts &&
+            (youtubeResult?.isShort == true || youtubeResult?.contentType == YouTubeContentType.SHORT)
+        ) {
             return ProtectionDecision.BLOCK_SHORTS
         }
 
@@ -179,9 +182,12 @@ object ProtectionPolicy {
             when (youtubeResult.contentType) {
                 YouTubeContentType.YOUTUBE_HOME -> {
                     // The Home feed is a NAVIGATION SURFACE ONLY — never approved/whitelisted content.
-                    // Show the Study Mode distraction popup over the feed (feed remains visible),
-                    // nudging the user from passive browsing toward intentional Search.
-                    return ProtectionDecision.BLACKOUT_YOUTUBE_FEED
+                    // Show the Study Mode distraction popup over the feed when Block homepage is enabled.
+                    return if (state.blockHomeFeed) {
+                        ProtectionDecision.BLACKOUT_YOUTUBE_FEED
+                    } else {
+                        ProtectionDecision.ALLOW_NAVIGATION
+                    }
                 }
                 YouTubeContentType.SEARCH_QUERY,
                 YouTubeContentType.SEARCH_RESULTS,
@@ -251,11 +257,17 @@ object ProtectionPolicy {
 
         if (!candidateName.isNullOrBlank()) {
             val normCandidate = normalize(candidateName)
-            if (approvedNames.contains(normCandidate)) return true
-            for (approved in approvedNames) {
-                val normApproved = normalize(approved)
-                if (normApproved.isNotBlank() && (normCandidate.contains(normApproved) || normApproved.contains(normCandidate))) {
-                    return true
+            if (normCandidate.isNotBlank()) {
+                if (approvedNames.contains(normCandidate)) return true
+                for (approved in approvedNames) {
+                    val normApproved = normalize(approved)
+                    if (normApproved.isBlank()) continue
+                    if (normCandidate == normApproved) return true
+                    if (normApproved.length >= 4 && normCandidate.length >= 4 &&
+                        (normCandidate.contains(normApproved) || normApproved.contains(normCandidate))
+                    ) {
+                        return true
+                    }
                 }
             }
         }
@@ -264,7 +276,7 @@ object ProtectionPolicy {
     }
 
     private fun normalize(str: String): String {
-        return str.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "").trim()
+        return str.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]"), "").trim()
     }
 
     private fun isFocusShield(packageName: String, myPackageName: String): Boolean {

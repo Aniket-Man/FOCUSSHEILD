@@ -25,6 +25,9 @@ data class FocusSession(
     val strictModeConfig: StrictModeConfig = StrictModeConfig(enabled = isStrictModeEnabled),
     val isStudyChannelsEnabled: Boolean = true,
     val isBrowserStudyModeEnabled: Boolean = false,
+    val blockYouTubeShorts: Boolean = true,
+    val blockYouTubeHomeFeed: Boolean = true,
+    val blockAdultWebsites: Boolean = false,
     /** Packages selected for this session's app shield. They are not global block rules. */
     val blockedAppPackages: Set<String> = emptySet(),
     /** Schedule-specific notification blocking flag. */
@@ -34,12 +37,9 @@ data class FocusSession(
     val pomodoroConfig: PomodoroConfig = PomodoroConfig(),
     val manualBreak: ManualBreakInfo? = null,
     val totalBreakDurationMillis: Long = 0L,
-    /**
-     * When > 0L, this session is anchored to a scheduled wall-clock end time (epoch millis).
-     * The session strictly stops at [scheduledEndTimeMillis], while [elapsedDurationMillis]
-     * tracks only active focused study time (excluding pauses and breaks).
-     */
-    val scheduledEndTimeMillis: Long = 0L
+    val scheduledEndTimeMillis: Long = 0L,
+    val maxBreaks: Int = Int.MAX_VALUE,
+    val breaksTaken: Int = 0
 ) {
     val isRunning: Boolean get() = state == SessionState.RUNNING
     val isPaused: Boolean get() = state == SessionState.PAUSED

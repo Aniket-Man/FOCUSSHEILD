@@ -304,24 +304,43 @@ fun FocusScheduleDialog(
     LaunchedEffect(prefs) {
         val prefs = prefs ?: return@LaunchedEffect
         if (!prefsHydrated) {
-            isStrictMode = prefs.isStrictModeDefault
-            isYouTubeStudyMode = prefs.isStudyChannelsDefault
-            isBrowserStudyMode = prefs.isManualWebsiteBlockingEnabled
-            isBlockUninstall = prefs.isBlockUninstallEnabled
-            isBlockSplitScreen = prefs.isBlockSplitScreenEnabled
-            isBlockFloatingWindow = prefs.isBlockFloatingWindowEnabled
             if (initialSchedule == null) {
+                isStrictMode = prefs.isStrictModeDefault
+                isYouTubeStudyMode = prefs.isStudyChannelsDefault
+                isBrowserStudyMode = prefs.isManualWebsiteBlockingEnabled
+                isBlockUninstall = prefs.isBlockUninstallEnabled
+                isBlockSplitScreen = prefs.isBlockSplitScreenEnabled
+                isBlockFloatingWindow = prefs.isBlockFloatingWindowEnabled
                 blockNotifications = prefs.isBlockNotificationsEnabled || initialBlockNotifications
-            }
-            youtubeOption = when {
-                prefs.isStudyChannelsDefault -> SpecialAppOption.STUDY_MODE
-                selectedBlockedPackages.contains("com.google.android.youtube") -> SpecialAppOption.BLOCK_COMPLETELY
-                else -> SpecialAppOption.ALLOW_COMPLETELY
-            }
-            browserOption = when {
-                prefs.isManualWebsiteBlockingEnabled -> SpecialAppOption.STUDY_MODE
-                selectedBlockedPackages.any { it in BROWSER_PACKAGES } -> SpecialAppOption.BLOCK_COMPLETELY
-                else -> SpecialAppOption.ALLOW_COMPLETELY
+                youtubeOption = when {
+                    prefs.isStudyChannelsDefault -> SpecialAppOption.STUDY_MODE
+                    selectedBlockedPackages.contains("com.google.android.youtube") -> SpecialAppOption.BLOCK_COMPLETELY
+                    else -> SpecialAppOption.ALLOW_COMPLETELY
+                }
+                browserOption = when {
+                    prefs.isManualWebsiteBlockingEnabled -> SpecialAppOption.STUDY_MODE
+                    selectedBlockedPackages.any { it in BROWSER_PACKAGES } -> SpecialAppOption.BLOCK_COMPLETELY
+                    else -> SpecialAppOption.ALLOW_COMPLETELY
+                }
+            } else {
+                isStrictMode = prefs.isStrictModeDefault
+                val hasYoutube = selectedBlockedPackages.contains("com.google.android.youtube")
+                val hasBrowser = selectedBlockedPackages.any { it in BROWSER_PACKAGES }
+                youtubeOption = if (hasYoutube) {
+                    if (prefs.isStudyChannelsDefault) SpecialAppOption.STUDY_MODE else SpecialAppOption.BLOCK_COMPLETELY
+                } else {
+                    SpecialAppOption.ALLOW_COMPLETELY
+                }
+                browserOption = if (hasBrowser) {
+                    if (prefs.isManualWebsiteBlockingEnabled) SpecialAppOption.STUDY_MODE else SpecialAppOption.BLOCK_COMPLETELY
+                } else {
+                    SpecialAppOption.ALLOW_COMPLETELY
+                }
+                isYouTubeStudyMode = youtubeOption == SpecialAppOption.STUDY_MODE
+                isBrowserStudyMode = browserOption == SpecialAppOption.STUDY_MODE
+                isBlockUninstall = prefs.isBlockUninstallEnabled
+                isBlockSplitScreen = prefs.isBlockSplitScreenEnabled
+                isBlockFloatingWindow = prefs.isBlockFloatingWindowEnabled
             }
             prefsHydrated = true
         }
@@ -352,8 +371,39 @@ fun FocusScheduleDialog(
             titleError = context.getString(R.string.schedule_name_error)
             return
         }
+        val startMinutes = com.example.feature.session.notification.ScheduleTime
+            .parseToMinutesOrNull(startTime)
+        val endMinutes = com.example.feature.session.notification.ScheduleTime
+            .parseToMinutesOrNull(endTime)
+        if (startMinutes == null || endMinutes == null) {
+            validationMessage = context.getString(R.string.schedule_time_error)
+            coroutineScope.launch { mainScrollState.scrollTo(0) }
+            return
+        }
+        val nowMillis = System.currentTimeMillis()
+        val resolvedAnchorMillis = if (!repeatEnabled) {
+            val todayCal = Calendar.getInstance().apply {
+                timeInMillis = nowMillis
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val candidateTrigger = com.example.feature.session.notification.ScheduleAlarmPlanner
+                .oneTimeTrigger(effectiveScheduleDate.time, startMinutes)
+            if (effectiveScheduleDate.time >= todayCal.timeInMillis &&
+                candidateTrigger <= nowMillis + com.example.feature.session.notification.ScheduleAlarmPlanner.DEFAULT_MIN_LEAD_MILLIS
+            ) {
+                // Selected time already passed today — advance one-time schedule to the next day
+                effectiveScheduleDate.time + 24L * 60L * 60L * 1000L
+            } else {
+                effectiveScheduleDate.time
+            }
+        } else {
+            effectiveScheduleDate.time
+        }
         val selectedDayCode = SimpleDateFormat("EEE", Locale.ENGLISH)
-            .format(effectiveScheduleDate)
+            .format(Date(resolvedAnchorMillis))
             .uppercase(Locale.ENGLISH)
         val days = if (repeatEnabled) {
             selectedDaysList.joinToString(",")
@@ -362,15 +412,6 @@ fun FocusScheduleDialog(
         }
         if (repeatEnabled && selectedDaysList.isEmpty()) {
             validationMessage = context.getString(R.string.schedule_days_error)
-            coroutineScope.launch { mainScrollState.scrollTo(0) }
-            return
-        }
-        val startMinutes = com.example.feature.session.notification.ScheduleTime
-            .parseToMinutesOrNull(startTime)
-        val endMinutes = com.example.feature.session.notification.ScheduleTime
-            .parseToMinutesOrNull(endTime)
-        if (startMinutes == null || endMinutes == null) {
-            validationMessage = context.getString(R.string.schedule_time_error)
             coroutineScope.launch { mainScrollState.scrollTo(0) }
             return
         }
@@ -393,24 +434,14 @@ fun FocusScheduleDialog(
         validationMessage = null
         isSaving = true
         // Await the actual schedule write; a rejected or failed save keeps every entered value.
+        // Schedule edits stay scoped to this schedule and never overwrite global 24/7 preferences.
         coroutineScope.launch {
             try {
                 when (val outcome = onSave(
                     title.trim(), days, startTime, endTime, isAutoStart, selectedMode,
-                    tag.trim().ifBlank { "Untagged" }, repeatEnabled, effectiveScheduleDate.time,
+                    tag.trim().ifBlank { "Untagged" }, repeatEnabled, resolvedAnchorMillis,
                     breakMinutes, description.trim(), selectedBlockedPackages, blockNotifications,
-                    {
-                        preferencesRepository.updateSessionProtectionDefaults(
-                            appBlocking = selectedBlockedPackages.isNotEmpty(),
-                            strictMode = isStrictMode && selectedMode != "STOPWATCH",
-                            studyChannels = isYouTubeStudyMode,
-                            manualWebsites = isBrowserStudyMode,
-                            blockUninstall = isBlockUninstall,
-                            blockSplitScreen = isBlockSplitScreen,
-                            blockFloatingWindow = isBlockFloatingWindow,
-                            blockNotifications = blockNotifications
-                        )
-                    }
+                    {}
                 )) {
                     is FocusScheduleRepository.SaveResult.Saved -> {
                         outcome.defaultsFailure?.let {
@@ -498,11 +529,15 @@ fun FocusScheduleDialog(
         ) { subView ->
             when (subView) {
                 ScheduleDialogSubView.SELECT_APPS -> {
+                    val permanentSchedulePackages = remember(availableBlockedApps) {
+                        availableBlockedApps.filter { it.isEnabled }.mapTo(mutableSetOf()) { it.packageName }
+                    }
                     SelectAppsToBlockSheet(
                         youtubeOption = youtubeOption,
                         browserOption = browserOption,
                         isDistractingMasterEnabled = isDistractingMasterEnabled,
                         blockedAppPackages = selectedBlockedPackages,
+                        permanentBlockedPackages = permanentSchedulePackages,
                         approvedChannelCount = approvedChannels.size,
                         onYoutubeOptionChange = { option ->
                             if (option == SpecialAppOption.STUDY_MODE && !AccessibilityHelper.isAccessibilityServiceEnabled(context)) {
@@ -993,19 +1028,6 @@ fun FocusScheduleDialog(
                                                 style = MaterialTheme.typography.titleMedium,
                                                 modifier = Modifier.weight(1f).semantics { heading() }
                                             )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(FocusColors.ProGold)
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                            ) {
-                                                Text(
-                                                    text = stringResource(R.string.pro_label),
-                                                    color = FocusColors.ProGoldText,
-                                                    style = MaterialTheme.typography.labelSmall
-                                                )
-                                            }
                                         }
 
                                         Icon(
@@ -1068,9 +1090,11 @@ fun FocusScheduleDialog(
                                                         )
                                                     } else {
                                                         isYouTubeStudyMode = enabled
-                                                        youtubeOption = if (enabled) SpecialAppOption.STUDY_MODE else SpecialAppOption.BLOCK_COMPLETELY
-                                                        if (enabled) {
-                                                            selectedBlockedPackages = selectedBlockedPackages + "com.google.android.youtube"
+                                                        youtubeOption = if (enabled) SpecialAppOption.STUDY_MODE else SpecialAppOption.ALLOW_COMPLETELY
+                                                        selectedBlockedPackages = if (enabled) {
+                                                            selectedBlockedPackages + "com.google.android.youtube"
+                                                        } else {
+                                                            selectedBlockedPackages - "com.google.android.youtube"
                                                         }
                                                     }
                                                 },
@@ -1097,9 +1121,11 @@ fun FocusScheduleDialog(
                                                         )
                                                     } else {
                                                         isBrowserStudyMode = enabled
-                                                        browserOption = if (enabled) SpecialAppOption.STUDY_MODE else SpecialAppOption.BLOCK_COMPLETELY
-                                                        if (enabled) {
-                                                            selectedBlockedPackages = selectedBlockedPackages + BROWSER_PACKAGES
+                                                        browserOption = if (enabled) SpecialAppOption.STUDY_MODE else SpecialAppOption.ALLOW_COMPLETELY
+                                                        selectedBlockedPackages = if (enabled) {
+                                                            selectedBlockedPackages + BROWSER_PACKAGES
+                                                        } else {
+                                                            selectedBlockedPackages - BROWSER_PACKAGES
                                                         }
                                                     }
                                                 },
@@ -1202,13 +1228,6 @@ fun FocusScheduleDialog(
                                     .navigationBarsPadding()
                             ) {
                                             HorizontalDivider(thickness = 1.dp, color = dividerColor)
-
-                                            Text(
-                                                stringResource(R.string.schedule_device_defaults_note),
-                                                color = textSecondary,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                modifier = Modifier.padding(FocusSpacing.base)
-                                            )
                                 Button(
                                      onClick = { saveSchedule() },
                                      enabled = !isSaving && prefsHydrated,

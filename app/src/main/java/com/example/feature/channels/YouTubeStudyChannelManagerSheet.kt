@@ -517,7 +517,7 @@ fun YouTubeStudyChannelContent(
                                                 listOf("/@", "/channel/", "/c/", "/user/").any { uri.path?.startsWith(it) == true }
                                         }.getOrDefault(false)
                                         if (exactHandle || channelUrl) {
-                                            addChannel(entered.removePrefix("@"), entered, clearSearch = true)
+                                            addChannel(entered, entered, clearSearch = true)
                                         } else {
                                             report(context.getString(R.string.channel_handle_error), true)
                                         }

@@ -14,7 +14,6 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.core.sound.FocusAlertSoundManager
-import com.example.feature.youtube.receiver.YouTubeAllowAnywayReceiver
 
 /**
  * Manages rich Android system notifications posted when real-time protection features trigger:
@@ -124,79 +123,32 @@ object FocusShieldBlockNotificationHelper {
         )
     }
 
-    fun cancelAiBlockedNotification(context: Context) {
-        try {
-            NotificationManagerCompat.from(context).cancel(NOTIF_ID_CHANNEL)
-        } catch (_: Exception) {}
-    }
-
     /**
-     * System notification for AI Study Guard blocked YouTube video.
+     * System notification for unapproved YouTube channel in manual Study Mode.
      */
-    fun notifyAiVideoBlocked(
-        context: Context,
-        channelName: String,
-        videoTitle: String? = null,
-        reason: String? = null,
-        channelId: String? = null,
-        sessionId: String? = null
-    ) {
+    fun notifyChannelBlocked(context: Context, channelName: String, videoTitle: String? = null) {
         initialize(context)
         FocusAlertSoundManager.playWarningBuzzer(context)
         if (!hasNotificationPermission(context)) return
 
-        val title = "🤖 AI Study Guard Blocked Video"
-        val cleanReason = reason?.takeIf { it.isNotBlank() } ?: "Blocked as entertainment during your focus session"
-        val targetLabel = videoTitle?.takeIf { it.isNotBlank() } ?: channelName.ifBlank { "This video" }
-        val message = "\"$targetLabel\" was blocked ($cleanReason). Returned to YouTube to keep your focus streak!"
-
-        val actions = if (channelName.isNotBlank() || !channelId.isNullOrBlank()) {
-            val allowIntent = Intent(context, YouTubeAllowAnywayReceiver::class.java).apply {
-                action = YouTubeAllowAnywayReceiver.ACTION_ALLOW_ANYWAY
-                putExtra(YouTubeAllowAnywayReceiver.EXTRA_CHANNEL_NAME, channelName)
-                putExtra(YouTubeAllowAnywayReceiver.EXTRA_CHANNEL_ID, channelId)
-                putExtra(YouTubeAllowAnywayReceiver.EXTRA_SESSION_ID, sessionId)
-            }
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            } else {
-                PendingIntent.FLAG_UPDATE_CURRENT
-            }
-            val allowPendingIntent = PendingIntent.getBroadcast(
-                context,
-                NOTIF_ID_CHANNEL,
-                allowIntent,
-                flags
-            )
-            listOf(
-                NotificationCompat.Action.Builder(
-                    0,
-                    "Allow Anyway (Session)",
-                    allowPendingIntent
-                ).build()
-            )
+        val cleanName = if (channelName.isNotBlank() && channelName != "Unapproved Channel") {
+            channelName
         } else {
-            emptyList()
+            "This channel"
+        }
+        val title = "Channel Not in Study List"
+        val targetLabel = videoTitle?.takeIf { it.isNotBlank() }
+        val message = if (targetLabel != null) {
+            "\"$targetLabel\" ($cleanName) is not in your approved Study Channels. Returned to YouTube."
+        } else {
+            "$cleanName is not in your approved Study Channels. Returned to YouTube."
         }
 
         postNotification(
             context = context,
             notificationId = NOTIF_ID_CHANNEL,
             title = title,
-            message = message,
-            actions = actions
-        )
-    }
-
-    /**
-     * System notification for unapproved YouTube channel or AI blocked video fallback.
-     */
-    fun notifyChannelBlocked(context: Context, channelName: String) {
-        notifyAiVideoBlocked(
-            context = context,
-            channelName = channelName,
-            videoTitle = null,
-            reason = "Blocked by YouTube AI Study Guard"
+            message = message
         )
     }
 

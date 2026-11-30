@@ -93,7 +93,16 @@ class FloatingTimerService : Service(), LifecycleOwner, SavedStateRegistryOwner 
         private val _isOverlayShowing = MutableStateFlow(false)
         val isOverlayShowing: StateFlow<Boolean> = _isOverlayShowing.asStateFlow()
 
+        @Volatile
+        private var hiddenForSessionId: String? = null
+
         fun start(context: Context, forceShow: Boolean = false) {
+            val activeId = FocusSessionManager.instance.activeSession.value?.id
+            if (forceShow) {
+                hiddenForSessionId = null
+            } else if (hiddenForSessionId != null && hiddenForSessionId == activeId) {
+                return
+            }
             val app = context.applicationContext as? FocusShieldApp
             val enabledInPrefs = app?.preferencesRepository?.isFloatingTimerOverlayEnabledSync() ?: true
             if (!forceShow && !enabledInPrefs) return
@@ -112,7 +121,12 @@ class FloatingTimerService : Service(), LifecycleOwner, SavedStateRegistryOwner 
             }
         }
 
-        fun stop(context: Context) {
+        fun stop(context: Context, userDismissed: Boolean = false) {
+            hiddenForSessionId = if (userDismissed) {
+                FocusSessionManager.instance.activeSession.value?.id
+            } else {
+                null
+            }
             try {
                 val intent = Intent(context, FloatingTimerService::class.java)
                 context.stopService(intent)

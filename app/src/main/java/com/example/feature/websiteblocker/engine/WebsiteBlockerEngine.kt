@@ -54,23 +54,49 @@ class WebsiteBlockerEngine private constructor(
 
     /**
      * Evaluate extracted domain against Engine 1 (Auto Adult) and Engine 2 (Manual List).
+     * When [nonBlockingDns] is true (hot Accessibility callback), DNS lookups run off-thread and
+     * invoke [onAsyncBlocked] if a first-visit domain asynchronously resolves as adult.
      */
-    fun evaluateDomain(rawUrl: String, domain: String): WebsiteBlockDecision {
+    fun evaluateDomain(
+        rawUrl: String,
+        domain: String,
+        nonBlockingDns: Boolean = false,
+        onAsyncBlocked: ((WebsiteBlockDecision.Blocked) -> Unit)? = null
+    ): WebsiteBlockDecision {
         val cleanDomain = domain.trim().lowercase()
         if (cleanDomain.isBlank()) return WebsiteBlockDecision.Allowed
 
-        val isSessionActive = isStudySessionActive()
+        val activeSession = try {
+            com.example.feature.session.engine.FocusSessionManager.instance.activeSession.value
+        } catch (_: Exception) {
+            null
+        }
+        val isSessionRunning = activeSession?.isRunning == true && !activeSession.isBreakActive
+        val autoAdultEnabled = currentPreferences.isAutoAdultWebsiteBlockingEnabled ||
+            (isSessionRunning && activeSession?.blockAdultWebsites == true)
+        val manualListEnabled = currentPreferences.isManualWebsiteBlockingEnabled ||
+            (isSessionRunning && activeSession?.isBrowserStudyModeEnabled == true)
 
         // 1. ENGINE 1: Automatic Adult Website Blocker (Lexical fast path + family-DNS verdict)
-        if (currentPreferences.isAutoAdultWebsiteBlockingEnabled) {
-            evaluateAutoAdult(rawUrl, cleanDomain)?.let { decision ->
-                Log.w(TAG, "[Engine 1: Auto Adult] Blocked domain via ${decision.reason}: $cleanDomain (URL: $rawUrl)")
-                return decision
+        if (autoAdultEnabled) {
+            if (nonBlockingDns) {
+                evaluateAutoAdultNonBlocking(rawUrl, cleanDomain) { asyncDecision ->
+                    Log.w(TAG, "[Engine 1: Async DNS] Blocked domain via ${asyncDecision.reason}: $cleanDomain")
+                    onAsyncBlocked?.invoke(asyncDecision)
+                }?.let { decision ->
+                    Log.w(TAG, "[Engine 1: Auto Adult] Blocked domain via ${decision.reason}: $cleanDomain (URL: $rawUrl)")
+                    return decision
+                }
+            } else {
+                evaluateAutoAdult(rawUrl, cleanDomain)?.let { decision ->
+                    Log.w(TAG, "[Engine 1: Auto Adult] Blocked domain via ${decision.reason}: $cleanDomain (URL: $rawUrl)")
+                    return decision
+                }
             }
         }
 
         // 2. ENGINE 2: Manual Website Blocker
-        if ((currentPreferences.isManualWebsiteBlockingEnabled || isSessionActive) && activeManualDomains.isNotEmpty()) {
+        if (manualListEnabled && activeManualDomains.isNotEmpty()) {
             for (blockedDomain in activeManualDomains) {
                 if (cleanDomain == blockedDomain || cleanDomain.endsWith(".$blockedDomain")) {
                     Log.w(TAG, "[Engine 2: Manual] Blocked user-added domain: $cleanDomain (Matched: $blockedDomain)")
@@ -157,6 +183,43 @@ class WebsiteBlockerEngine private constructor(
 
             // Family-DNS verdict (0.0.0.0 sinkhole = adult), decides on the first visit.
             if (AdultDnsClassifier.verdict(cleanDomain) == AdultDnsVerdict.ADULT) {
+                return WebsiteBlockDecision.Blocked(
+                    domain = cleanDomain,
+                    engineType = "ADULT_AUTOMATIC",
+                    reason = "Family DNS Filter (Adult Content Blocked)"
+                )
+            }
+
+            return null
+        }
+
+        internal fun evaluateAutoAdultNonBlocking(
+            rawUrl: String,
+            domain: String,
+            onAsyncBlocked: ((WebsiteBlockDecision.Blocked) -> Unit)? = null
+        ): WebsiteBlockDecision.Blocked? {
+            val cleanDomain = domain.trim().lowercase()
+            if (cleanDomain.isBlank()) return null
+
+            val lexicalResult = AdultLexicalClassifier.isAdultContent(rawUrl, cleanDomain)
+            if (lexicalResult is AdultClassificationResult.Adult) {
+                return WebsiteBlockDecision.Blocked(
+                    domain = cleanDomain,
+                    engineType = "ADULT_AUTOMATIC",
+                    reason = "Adult Content Filter (${lexicalResult.matchedRule})"
+                )
+            }
+
+            val cachedVerdict = AdultDnsClassifier.classifyNonBlocking(cleanDomain) { adultDomain ->
+                onAsyncBlocked?.invoke(
+                    WebsiteBlockDecision.Blocked(
+                        domain = adultDomain,
+                        engineType = "ADULT_AUTOMATIC",
+                        reason = "Family DNS Filter (Adult Content Blocked)"
+                    )
+                )
+            }
+            if (cachedVerdict == AdultDnsVerdict.ADULT) {
                 return WebsiteBlockDecision.Blocked(
                     domain = cleanDomain,
                     engineType = "ADULT_AUTOMATIC",

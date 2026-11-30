@@ -328,6 +328,7 @@ fun FocusNavGraph(
                 onNavigateToBlockedApps = { navController.navigate(Screen.BlockedApps.route) },
                 onNavigateToAppLimits = { navController.navigate(Screen.AppLimits.route) },
                 onNavigateToStrictMode = { navController.navigate(Screen.StrictMode.route) },
+                onNavigateToSessionsHistory = { navController.navigate(Screen.SessionsHistory.route) },
                 onNavigateToDigitalWellbeing = { navController.navigate(Screen.DigitalWellbeing.route) },
                 onNavigateToUpdate = { navController.navigate(Screen.Update.route) },
                 showUpdateDot = showUpdateDot,
@@ -434,7 +435,8 @@ fun FocusNavGraph(
                 onTabSelected = { tab ->
                     handleBottomTabNavigation(tab, navController)
                 },
-                onNavigateToWebsiteBlocker = { navController.navigate(Screen.WebsiteBlocker.route) }
+                onNavigateToWebsiteBlocker = { navController.navigate(Screen.WebsiteBlocker.route) },
+                onNavigateToBlockedApps = { navController.navigate(Screen.BlockedApps.route) }
             )
         }
 
@@ -448,6 +450,7 @@ fun FocusNavGraph(
                 onNavigateToHistory = { navController.navigate(Screen.SessionsHistory.route) },
                 onNavigateToStudyChannels = { navController.navigate(Screen.StudyChannels.route) },
                 onNavigateToStrictMode = { navController.navigate(Screen.StrictMode.route) },
+                onNavigateToSettings = { navController.navigate(Screen.SettingsScreen.route) },
                 onNavigateToAccount = { navController.navigate(Screen.Account.route) },
                 onNavigateToRewards = { navController.navigate(Screen.Rewards.route) },
                 accountViewModel = resolvedAccountVm,
@@ -495,7 +498,12 @@ fun FocusNavGraph(
                 viewModel = sessionViewModel,
                 onNavigateBack = { navController.popBackStack() },
                 onNavigateToModeSelection = { navController.navigate(Screen.ModeSelection.route) },
-                onNavigateToSetup = { navController.navigate(Screen.SessionSetup.route) }
+                onNavigateToSetup = { navController.navigate(Screen.SessionSetup.route) },
+                onNavigateToActiveSession = {
+                    navController.navigate(Screen.ActiveSession.route) {
+                        popUpTo(Screen.Home.route)
+                    }
+                }
             )
         }
 

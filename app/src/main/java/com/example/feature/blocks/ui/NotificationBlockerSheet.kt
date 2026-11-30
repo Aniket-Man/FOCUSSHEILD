@@ -287,16 +287,53 @@ fun NotificationBlockerSheet(
                     }
                 }
 
+                val totalSilencedApps = (uiState.blockedPackages + uiState.alwaysBlockedPackages).size
+
                 // Master Shield Toggle Card
                 item {
                     MasterShieldCard(
                         isDark = isDark,
                         isMasterEnabled = uiState.isMasterEnabled,
                         isSessionActive = uiState.isSessionActive,
-                        blockedAppsCount = uiState.blockedPackages.size,
+                        blockedAppsCount = totalSilencedApps,
                         onToggle = { viewModel.toggleMaster(it) },
-                        modifier = Modifier.padding(bottom = 16.dp)
+                        modifier = Modifier.padding(bottom = 12.dp)
                     )
+                }
+
+                // Mode selector: Session-Only vs Always Silent vs Smart Hybrid
+                item {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp)
+                    ) {
+                        items(
+                            com.example.feature.notificationblocker.domain.NotificationBlockMode.entries
+                        ) { mode ->
+                            val selected = uiState.blockMode == mode
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) FocusColors.Primary else FocusColors.OverlaySurface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) FocusColors.Primary else FocusColors.OverlayBorder
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { viewModel.setBlockMode(mode) }
+                            ) {
+                                Text(
+                                    text = mode.title,
+                                    color = if (selected) Color.White else FocusColors.OverlayTextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Tab Selector: Blocked Apps vs Silenced Vault
@@ -304,7 +341,7 @@ fun NotificationBlockerSheet(
                     NotificationTabSelector(
                         selectedTab = selectedTab,
                         vaultCount = uiState.silencedVault.size,
-                        blockedAppsCount = uiState.blockedPackages.size,
+                        blockedAppsCount = totalSilencedApps,
                         isDark = isDark,
                         onTabSelect = { selectedTab = it },
                         modifier = Modifier.padding(bottom = 16.dp)
@@ -400,7 +437,7 @@ fun NotificationBlockerSheet(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = pluralStringResource(R.plurals.notification_silenced_count, uiState.blockedPackages.size, uiState.blockedPackages.size),
+                                text = pluralStringResource(R.plurals.notification_silenced_count, totalSilencedApps, totalSilencedApps),
                                 color = textSecondary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium
@@ -449,12 +486,17 @@ fun NotificationBlockerSheet(
                     } else {
                         items(filteredApps, key = { it.packageName }) { appItem ->
                             val isChecked = uiState.blockedPackages.contains(appItem.packageName)
+                            val isAlwaysSilent = uiState.alwaysBlockedPackages.contains(appItem.packageName)
                             ThemedAppBlockCard(
                                 appItem = appItem,
                                 isBlocked = isChecked,
+                                isAlwaysSilent = isAlwaysSilent,
                                 isDark = isDark,
                                 onToggle = {
                                     viewModel.toggleApp(appItem.packageName, !isChecked)
+                                },
+                                onToggleAlways = {
+                                    viewModel.toggleAlwaysSilent(appItem.packageName, !isAlwaysSilent)
                                 },
                                 modifier = Modifier.padding(bottom = 10.dp)
                             )
@@ -788,14 +830,17 @@ private fun NotificationTabSelector(
 private fun ThemedAppBlockCard(
     appItem: InstalledAppItem,
     isBlocked: Boolean,
+    isAlwaysSilent: Boolean,
     isDark: Boolean,
     onToggle: () -> Unit,
+    onToggleAlways: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val cardBg = FocusColors.OverlaySurface
     val dashedBorderColor = FocusColors.OverlayBorder
     val textPrimary = FocusColors.OverlayTextPrimary
     val textSecondary = FocusColors.OverlayTextSecondary
+    val effectivelySilenced = isBlocked || isAlwaysSilent
 
     Box(
         modifier = modifier
@@ -847,13 +892,33 @@ private fun ThemedAppBlockCard(
                 )
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = stringResource(if (isBlocked) R.string.notification_silenced_status else R.string.notification_allowed_status),
-                    color = if (isBlocked) FocusColors.EmeraldText else textSecondary,
+                    text = stringResource(if (effectivelySilenced) R.string.notification_silenced_status else R.string.notification_allowed_status),
+                    color = if (effectivelySilenced) FocusColors.EmeraldText else textSecondary,
                     fontSize = 12.sp
                 )
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (isAlwaysSilent) FocusColors.Primary.copy(alpha = 0.22f) else FocusColors.OverlayBackground,
+                border = BorderStroke(
+                    1.dp,
+                    if (isAlwaysSilent) FocusColors.Primary else FocusColors.OverlayBorder
+                ),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(role = Role.Button, onClick = onToggleAlways)
+            ) {
+                Text(
+                    text = "24/7",
+                    color = if (isAlwaysSilent) FocusColors.Primary else textSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
 
             Checkbox(checked = isBlocked, onCheckedChange = null, modifier = Modifier.clearAndSetSemantics { })
         }

@@ -96,6 +96,14 @@ class FocusScheduleReceiver : BroadcastReceiver() {
             ?: ScheduleValidation.resolveWindowBoundsForDate(schedule, nowMillis)
         val slotIdentity = "${windowBounds?.startMillis ?: 0L}_${schedule.startTime.trim()}_${schedule.endTime.trim()}"
 
+        if (schedule.isAutoStartSession) {
+            val active = FocusSessionManager.instance.activeSession.value
+            if (active != null && !active.isCompleted && !active.isCancelled) {
+                Log.w(TAG, "An active session (${active.id}) is already running; skipping schedule auto-start for '${schedule.title}'")
+                return
+            }
+        }
+
         if (!markSlotFiredIfNotAlready(context, schedule.id, slotIdentity)) {
             Log.d(TAG, "Schedule '${schedule.title}' (${schedule.id}) already fired for window $slotIdentity; skipping duplicate trigger")
             return
@@ -184,7 +192,7 @@ class FocusScheduleReceiver : BroadcastReceiver() {
                             topic = draft.draft.topic,
                             goal = draft.draft.goal,
                             plannedDurationMillis = draft.draft.plannedDurationMillis,
-                            isAppBlocking = prefs.isAppBlockingDefault,
+                            isAppBlocking = effectiveBlockedPackages.isNotEmpty() || prefs.isAppBlockingDefault,
                             isStrictMode = isStrict,
                             isStudyChannels = prefs.isStudyChannelsDefault,
                             isBrowserStudyMode = prefs.isManualWebsiteBlockingEnabled,

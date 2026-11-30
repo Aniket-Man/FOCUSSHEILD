@@ -117,11 +117,18 @@ class AppLimitsViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun buildState(limits: List<AppLimitEntity>, usages: List<DailyAppUsageEntity>): AppLimitsUiState {
         val usageMap = usages.associateBy { it.packageName }
+        val todayStr = today.value
         val systemUsage = DeviceUsageStatsHelper.getTodayAllAppsUsageMillis(app)
         val items = limits.map { limit ->
             val usage = usageMap[limit.packageName]
             // A permission flap must not display a fresh allowance after time was already recorded.
-            val usedMillis = maxOf(systemUsage[limit.packageName] ?: 0L, usage?.usedMillis ?: 0L)
+            val usedMillis = com.example.feature.applimits.engine.UsageBaselineStore.effectiveUsedMillis(
+                context = app,
+                packageName = limit.packageName,
+                dateString = todayStr,
+                rawSystemUsageMillis = systemUsage[limit.packageName],
+                dbUsedMillis = usage?.usedMillis ?: 0L
+            )
             val remaining = (limit.dailyLimitMinutes * 60_000L - usedMillis).coerceAtLeast(0L)
             val bypassed = usage?.isBypassedForToday == true
             val icon = iconCache[limit.packageName] ?: try {

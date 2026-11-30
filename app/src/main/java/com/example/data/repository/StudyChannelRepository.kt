@@ -290,78 +290,7 @@ class StudyChannelRepository(
     }
 
     /**
-     * Automatically records an AI-verified Educational or Entertainment channel so repeat visits
-     * resolve locally in 0ms using 0 AI credits. Never overwrites a user's existing channel entry.
-     */
-    suspend fun recordAiLearnedChannel(
-        channelName: String,
-        channelHandle: String? = null,
-        isApproved: Boolean,
-        category: String,
-        aiReason: String
-    ): StudyChannelEntity? {
-        val rawName = channelName.trim()
-        val rawHandle = channelHandle?.trim().orEmpty()
-        val displayName = rawName.ifBlank { rawHandle }
-        if (displayName.isBlank() || displayName.lowercase(Locale.ROOT) in IGNORED_GENERIC_CHANNEL_NAMES) {
-            return null
-        }
-
-        val identityInput = rawHandle.ifBlank { displayName }
-        val (channelId, formattedUrl) = extractChannelIdentity(identityInput)
-        val normName = normalizeChannelName(displayName)
-
-        val existingById = studyChannelDao.getChannelByChannelId(channelId)
-        if (existingById != null) return existingById
-
-        val existingByName = try {
-            studyChannelDao.getAllChannels().firstOrNull { ch ->
-                val chNorm = normalizeChannelName(ch.channelName)
-                val chIdNorm = normalizeChannelName(ch.channelId.removePrefix("@"))
-                normName.isNotBlank() && (chNorm == normName || chIdNorm == normName)
-            }
-        } catch (_: Exception) {
-            null
-        }
-        if (existingByName != null) return existingByName
-
-        val cleanCategory = category.trim().ifBlank {
-            if (isApproved) "Educational" else "Entertainment"
-        }
-        val entity = StudyChannelEntity(
-            id = UUID.randomUUID().toString(),
-            channelId = channelId,
-            channelName = displayName,
-            channelUrl = formattedUrl,
-            thumbnailUrl = "",
-            isApproved = isApproved,
-            createdAt = System.currentTimeMillis(),
-            verifiedByAi = true,
-            category = cleanCategory,
-            aiReason = aiReason.trim()
-        )
-        studyChannelDao.insertChannel(entity)
-        SyncTracker.enqueueUpsert(
-            SyncTables.STUDY_CHANNELS,
-            entity.id,
-            CloudJson.studyChannelToJson(entity).toString()
-        )
-        try {
-            val all = studyChannelDao.getAllChannels()
-            updateCache(all)
-        } catch (_: Exception) {}
-
-        if (context != null) {
-            coroutineScope.launch {
-                ChannelLogoStorageManager.cacheAndPersistToDatabase(context, entity, studyChannelDao)
-            }
-        }
-        return entity
-    }
-
-    /**
-     * One-tap helper from the Recent AI Verdicts feed to mark a channel as Trusted (Always Allow)
-     * or Blocked (Always Deny) override.
+     * One-tap helper to mark a channel as Trusted (Always Allow) or Blocked (Always Deny).
      */
     suspend fun setChannelOverride(channelName: String, isTrusted: Boolean): Result<StudyChannelEntity> {
         val trimmed = channelName.trim()
@@ -383,20 +312,6 @@ class StudyChannelRepository(
         )
     }
 
-    companion object {
-        private val IGNORED_GENERIC_CHANNEL_NAMES = setOf(
-            "unknown channel",
-            "youtube",
-            "youtube channel",
-            "youtube creator",
-            "youtube video",
-            "ai verified study",
-            "approved channel",
-            "blocked channel",
-            "unapproved channel"
-        )
-    }
-
     /**
      * Fast in-memory check without touching Room SQLite storage.
      */
@@ -411,10 +326,14 @@ class StudyChannelRepository(
 
         if (!channelName.isNullOrBlank()) {
             val normName = normalizeChannelName(channelName)
-            if (cachedApprovedNormalizedNames.contains(normName)) return true
-            // Also check partial word matches for common educational brandings
-            if (cachedApprovedNormalizedNames.any { it.isNotBlank() && (normName.contains(it) || it.contains(normName)) }) {
-                return true
+            if (normName.isNotBlank()) {
+                if (cachedApprovedNormalizedNames.contains(normName)) return true
+                if (normName.length >= 4 && cachedApprovedNormalizedNames.any {
+                        it.length >= 4 && (normName.contains(it) || it.contains(normName))
+                    }
+                ) {
+                    return true
+                }
             }
         }
 
@@ -454,17 +373,16 @@ class StudyChannelRepository(
     fun getBlockedChannelNames(): Set<String> = cachedBlockedNormalizedNames.toSet()
 
     /**
-     * Normalizes channel names for tolerant comparison (case, spaces, symbols).
+     * Normalizes channel names for tolerant comparison (case, spaces, symbols, Unicode letters).
      */
     private fun normalizeChannelName(name: String): String {
         return name.lowercase(Locale.ROOT)
-            .replace(Regex("[^a-z0-9]"), "")
+            .replace(Regex("[^\\p{L}\\p{N}]"), "")
             .trim()
     }
 
     /**
-     * Context-Aware AI Study Mode is now the primary authority for YouTube videos.
-     * Cleans up the legacy auto-seeded 'chan_pw' entry so the channel override list starts clean.
+     * Cleans up the legacy auto-seeded 'chan_pw' entry so the manual channel list starts clean.
      */
     suspend fun initializeDefaultChannelsIfEmpty() {
         try {

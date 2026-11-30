@@ -83,6 +83,7 @@ import com.example.core.ui.FocusBottomNavigation
 import com.example.core.ui.FocusHeader
 import com.example.core.ui.FocusLottieAnimation
 import com.example.core.ui.FocusSessionCard
+import com.example.core.ui.FocusStatusMessage
 import com.example.core.ui.QuickActionCard
 import com.example.core.ui.StudyAndUsageStatsRow
 import com.example.core.ui.StudyPlanRow
@@ -336,6 +337,7 @@ fun HomeScreen(
     onNavigateToBlockedApps: () -> Unit = {},
     onNavigateToAppLimits: () -> Unit = {},
     onNavigateToStrictMode: () -> Unit = {},
+    onNavigateToSessionsHistory: () -> Unit = onNavigateToStatsTab,
     onNavigateToDigitalWellbeing: () -> Unit = onNavigateToStatsTab,
     onStartPlanSession: (StudyPlanItem) -> Unit = {},
     onNavigateToUpdate: () -> Unit = {},
@@ -345,6 +347,7 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val scheduleSaveError by viewModel.scheduleSaveError.collectAsStateWithLifecycle()
 
     val dockState = com.example.core.design.rememberFocusDockState()
     var showAddEditDialog by remember { mutableStateOf(false) }
@@ -534,12 +537,23 @@ fun HomeScreen(
                         )
                         QuickActionCard(
                             item = uiState.quickActions.getOrElse(5) {
-                                com.example.data.model.QuickActionItem("6", "Sessions", "View analytics", QuickActionType.SESSION_HISTORY)
+                                com.example.data.model.QuickActionItem("6", "Sessions", "View history", QuickActionType.SESSION_HISTORY)
                             },
                             modifier = Modifier.weight(1f),
-                            onClick = onNavigateToStatsTab
+                            onClick = onNavigateToSessionsHistory
                         )
                     }
+                }
+            }
+
+            if (scheduleSaveError != null) {
+                item(key = "home_schedule_error", contentType = "error") {
+                    FocusStatusMessage(
+                        message = scheduleSaveError,
+                        isError = true,
+                        onDismiss = viewModel::consumeScheduleSaveError,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                 }
             }
 

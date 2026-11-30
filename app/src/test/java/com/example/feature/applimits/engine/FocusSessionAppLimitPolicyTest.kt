@@ -80,11 +80,11 @@ class FocusSessionAppLimitPolicyTest {
     }
 
     @Test
-    fun `an active break owns the foreground package so app limits do not interrupt breaks`() {
-        assertTrue(
+    fun `an active break does not suppress daily app limits`() {
+        assertFalse(
             FocusSessionAppLimitPolicy.sessionOwnsPackage(
                 sessionState = SessionState.RUNNING,
-                blockedPackages = emptySet(),
+                blockedPackages = setOf("com.instagram.android"),
                 packageName = "com.instagram.android",
                 isBreakActive = true
             )
@@ -92,11 +92,11 @@ class FocusSessionAppLimitPolicyTest {
     }
 
     @Test
-    fun `a running session with YouTube Study Mode enabled owns YouTube`() {
-        assertTrue(
+    fun `a running session with YouTube Study Mode enabled does not suppress YouTube daily limits`() {
+        assertFalse(
             FocusSessionAppLimitPolicy.sessionOwnsPackage(
                 sessionState = SessionState.RUNNING,
-                blockedPackages = emptySet(),
+                blockedPackages = setOf("com.google.android.youtube"),
                 packageName = "com.google.android.youtube",
                 isYouTubeStudyModeEnabled = true
             )

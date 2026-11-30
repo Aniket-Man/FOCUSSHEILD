@@ -144,4 +144,23 @@ class YouTubeContentBlockEngineTest {
             )
         )
     }
+
+    @Test
+    fun testSingleWordApprovedChannelDoesNotMatchUnrelatedMultiWordChannel() {
+        val approvedIds = setOf("@science", "code")
+        val approvedNames = setOf("Science", "Code")
+
+        assertTrue(YouTubeContentBlockEngine.isChannelApproved("Science", approvedIds, approvedNames))
+        assertFalse(YouTubeContentBlockEngine.isChannelApproved("Science Pranks", approvedIds, approvedNames))
+        assertFalse(YouTubeContentBlockEngine.isChannelApproved("Code Comedy", approvedIds, approvedNames))
+    }
+
+    @Test
+    fun testUnicodeChannelNameMatchingWorks() {
+        val approvedIds = setOf("@hindi_study")
+        val approvedNames = setOf("गणित क्लासेस")
+
+        assertTrue(YouTubeContentBlockEngine.isChannelApproved("गणित क्लासेस", approvedIds, approvedNames))
+        assertFalse(YouTubeContentBlockEngine.isChannelApproved("कॉमेडी शो", approvedIds, approvedNames))
+    }
 }

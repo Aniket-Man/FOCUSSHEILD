@@ -82,7 +82,15 @@ fun SelectAppsToBlockSheet(
     onOpenYouTubeChannels: () -> Unit,
     onOpenWebsiteBlocker: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    permanentBlockedPackages: Set<String> = emptySet(),
+    blockYouTubeShorts: Boolean = youtubeOption == SpecialAppOption.STUDY_MODE,
+    onBlockYouTubeShortsChange: ((Boolean) -> Unit)? = null,
+    blockYouTubeHomeFeed: Boolean = youtubeOption == SpecialAppOption.STUDY_MODE,
+    onBlockYouTubeHomeFeedChange: ((Boolean) -> Unit)? = null,
+    blockAdultWebsites: Boolean = browserOption == SpecialAppOption.STUDY_MODE,
+    onBlockAdultWebsitesChange: ((Boolean) -> Unit)? = null,
+    onToggleOtherApps: ((Boolean, Set<String>) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -116,12 +124,6 @@ fun SelectAppsToBlockSheet(
         installedBrowsers = snapshot.browsers
         installedApps = snapshot.userApps
         hasScannedApps = true
-
-        // A daily limit is a strong signal that the app is distracting. Mirror it into this
-        // session draft only; the permanent blocked-app repository is never changed here.
-        snapshot.userApps
-            .filter { it.hasAppLimit && it.packageName !in blockedAppPackages }
-            .forEach { onToggleAppBlocked(it.packageName, true) }
     }
 
     val visibleApps = remember(installedApps, searchQuery) {
@@ -192,22 +194,62 @@ fun SelectAppsToBlockSheet(
             contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (searchQuery.isBlank() || "youtube".contains(searchQuery, true)) {
+            if (searchQuery.isBlank() ||
+                "youtube".contains(searchQuery, true) ||
+                "shorts".contains(searchQuery, true)
+            ) {
                 item(key = "youtube") {
                     YouTubeSettingsCard(
                         option = youtubeOption,
+                        isAlwaysBlocked = "com.google.android.youtube" in permanentBlockedPackages,
+                        blockShorts = blockYouTubeShorts,
+                        blockHomeFeed = blockYouTubeHomeFeed,
                         channelCount = approvedChannelCount,
                         onOptionChange = onYoutubeOptionChange,
+                        onBlockShortsChange = { checked ->
+                            if (onBlockYouTubeShortsChange != null) {
+                                onBlockYouTubeShortsChange(checked)
+                            } else {
+                                onYoutubeOptionChange(
+                                    if (checked) SpecialAppOption.STUDY_MODE else SpecialAppOption.ALLOW_COMPLETELY
+                                )
+                            }
+                        },
+                        onBlockHomeFeedChange = { checked ->
+                            if (onBlockYouTubeHomeFeedChange != null) {
+                                onBlockYouTubeHomeFeedChange(checked)
+                            } else {
+                                onYoutubeOptionChange(
+                                    if (checked) SpecialAppOption.STUDY_MODE else SpecialAppOption.ALLOW_COMPLETELY
+                                )
+                            }
+                        },
                         onOpenChannels = onOpenYouTubeChannels
                     )
                 }
             }
-            if (searchQuery.isBlank() || "browser apps".contains(searchQuery, true)) {
+            if (searchQuery.isBlank() ||
+                "browser apps".contains(searchQuery, true) ||
+                installedBrowsers.any {
+                    it.appName.contains(searchQuery, true) || it.packageName.contains(searchQuery, true)
+                }
+            ) {
                 item(key = "browsers") {
                     BrowserSettingsCard(
                         browsers = installedBrowsers,
                         option = browserOption,
+                        anyBrowserAlwaysBlocked = installedBrowsers.any { it.packageName in permanentBlockedPackages },
+                        blockAdultWebsites = blockAdultWebsites,
                         onOptionChange = onBrowserOptionChange,
+                        onBlockAdultWebsitesChange = { checked ->
+                            if (onBlockAdultWebsitesChange != null) {
+                                onBlockAdultWebsitesChange(checked)
+                            } else {
+                                onBrowserOptionChange(
+                                    if (checked) SpecialAppOption.STUDY_MODE else SpecialAppOption.ALLOW_COMPLETELY
+                                )
+                            }
+                        },
                         onOpenWebsiteBlocker = onOpenWebsiteBlocker
                     )
                 }
@@ -219,6 +261,7 @@ fun SelectAppsToBlockSheet(
                         title = stringResource(R.string.session_apps_distracting_short),
                         apps = distractingApps,
                         blockedPackages = blockedAppPackages,
+                        permanentBlockedPackages = permanentBlockedPackages,
                         fallbackGroupChecked = isDistractingMasterEnabled,
                         onToggleGroup = onToggleDistractingMaster,
                         onToggleApp = onToggleAppBlocked
@@ -231,8 +274,15 @@ fun SelectAppsToBlockSheet(
                         title = stringResource(R.string.session_apps_others),
                         apps = otherApps,
                         blockedPackages = blockedAppPackages,
+                        permanentBlockedPackages = permanentBlockedPackages,
                         fallbackGroupChecked = false,
-                        onToggleGroup = onToggleDistractingMaster,
+                        onToggleGroup = { enabled, pkgs ->
+                            if (onToggleOtherApps != null) {
+                                onToggleOtherApps(enabled, pkgs)
+                            } else {
+                                pkgs.forEach { pkg -> onToggleAppBlocked(pkg, enabled) }
+                            }
+                        },
                         onToggleApp = onToggleAppBlocked
                     )
                 }
@@ -261,15 +311,22 @@ fun SelectAppsToBlockSheet(
 @Composable
 private fun YouTubeSettingsCard(
     option: SpecialAppOption,
+    isAlwaysBlocked: Boolean,
+    blockShorts: Boolean,
+    blockHomeFeed: Boolean,
     channelCount: Int,
     onOptionChange: (SpecialAppOption) -> Unit,
+    onBlockShortsChange: (Boolean) -> Unit,
+    onBlockHomeFeedChange: (Boolean) -> Unit,
     onOpenChannels: () -> Unit
 ) {
     val studyMode = option == SpecialAppOption.STUDY_MODE
     SpecialSettingsCard {
         AppHeaderSwitch(
             title = stringResource(R.string.session_apps_youtube),
-            checked = option == SpecialAppOption.BLOCK_COMPLETELY,
+            checked = isAlwaysBlocked || option == SpecialAppOption.BLOCK_COMPLETELY,
+            enabled = !isAlwaysBlocked,
+            supportingText = if (isAlwaysBlocked) stringResource(R.string.session_apps_always_blocked) else null,
             onCheckedChange = {
                 onOptionChange(if (it) SpecialAppOption.BLOCK_COMPLETELY else SpecialAppOption.ALLOW_COMPLETELY)
             },
@@ -288,17 +345,13 @@ private fun YouTubeSettingsCard(
         ThinDivider()
         NestedSwitchRow(
             label = stringResource(R.string.session_apps_block_shorts),
-            checked = studyMode,
-            onCheckedChange = {
-                onOptionChange(if (it) SpecialAppOption.STUDY_MODE else SpecialAppOption.ALLOW_COMPLETELY)
-            }
+            checked = blockShorts,
+            onCheckedChange = onBlockShortsChange
         )
         NestedSwitchRow(
             label = stringResource(R.string.session_apps_block_homepage),
-            checked = studyMode,
-            onCheckedChange = {
-                onOptionChange(if (it) SpecialAppOption.STUDY_MODE else SpecialAppOption.ALLOW_COMPLETELY)
-            }
+            checked = blockHomeFeed,
+            onCheckedChange = onBlockHomeFeedChange
         )
         NestedSwitchRow(
             label = stringResource(R.string.session_apps_study_mode),
@@ -324,18 +377,23 @@ private fun YouTubeSettingsCard(
 private fun BrowserSettingsCard(
     browsers: List<InstalledAppItem>,
     option: SpecialAppOption,
+    anyBrowserAlwaysBlocked: Boolean,
+    blockAdultWebsites: Boolean,
     onOptionChange: (SpecialAppOption) -> Unit,
+    onBlockAdultWebsitesChange: (Boolean) -> Unit,
     onOpenWebsiteBlocker: () -> Unit
 ) {
     val studyMode = option == SpecialAppOption.STUDY_MODE
     SpecialSettingsCard {
         AppHeaderSwitch(
             title = stringResource(R.string.session_apps_browser),
-            checked = option == SpecialAppOption.BLOCK_COMPLETELY,
+            checked = anyBrowserAlwaysBlocked || option == SpecialAppOption.BLOCK_COMPLETELY,
+            enabled = !anyBrowserAlwaysBlocked,
             onCheckedChange = {
                 onOptionChange(if (it) SpecialAppOption.BLOCK_COMPLETELY else SpecialAppOption.ALLOW_COMPLETELY)
             },
             supportingText = when {
+                anyBrowserAlwaysBlocked -> stringResource(R.string.session_apps_always_blocked)
                 option == SpecialAppOption.BLOCK_COMPLETELY -> stringResource(R.string.session_apps_block_all)
                 option == SpecialAppOption.STUDY_MODE -> stringResource(R.string.session_apps_study_mode)
                 browsers.any { it.hasAppLimit } -> stringResource(R.string.session_apps_limit_set)
@@ -364,10 +422,8 @@ private fun BrowserSettingsCard(
         ThinDivider()
         NestedSwitchRow(
             label = stringResource(R.string.session_apps_block_adult),
-            checked = studyMode,
-            onCheckedChange = {
-                onOptionChange(if (it) SpecialAppOption.STUDY_MODE else SpecialAppOption.ALLOW_COMPLETELY)
-            }
+            checked = blockAdultWebsites,
+            onCheckedChange = onBlockAdultWebsitesChange
         )
         NestedSwitchRow(
             label = stringResource(R.string.session_apps_study_mode),
@@ -402,12 +458,13 @@ private fun AppHeaderSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     icon: @Composable () -> Unit,
-    supportingText: String? = null
+    supportingText: String? = null,
+    enabled: Boolean = true
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .toggleable(checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -419,7 +476,7 @@ private fun AppHeaderSwitch(
                 Text(supportingText, color = FocusColors.TextSecondary, fontSize = 11.sp)
             }
         }
-        SessionSwitch(checked)
+        SessionSwitch(checked = checked, enabled = enabled)
     }
 }
 
@@ -474,12 +531,19 @@ private fun AppGroupCard(
     title: String,
     apps: List<InstalledAppItem>,
     blockedPackages: Set<String>,
+    permanentBlockedPackages: Set<String>,
     fallbackGroupChecked: Boolean,
     onToggleGroup: (Boolean, Set<String>) -> Unit,
     onToggleApp: (String, Boolean) -> Unit
 ) {
-    val packages = remember(apps) { apps.mapTo(mutableSetOf()) { it.packageName } }
-    val allSelected = if (packages.isEmpty()) fallbackGroupChecked else packages.all { it in blockedPackages }
+    val toggleablePackages = remember(apps, permanentBlockedPackages) {
+        apps.mapNotNullTo(mutableSetOf()) { app ->
+            if (app.packageName in permanentBlockedPackages) null else app.packageName
+        }
+    }
+    val allSelected = if (apps.isEmpty()) fallbackGroupChecked else apps.all {
+        it.packageName in permanentBlockedPackages || it.packageName in blockedPackages
+    }
     Surface(
         color = FocusColors.SurfaceVariant,
         shape = RoundedCornerShape(12.dp),
@@ -489,7 +553,11 @@ private fun AppGroupCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .toggleable(allSelected, role = Role.Switch) { onToggleGroup(it, packages) }
+                    .toggleable(
+                        value = allSelected,
+                        enabled = toggleablePackages.isNotEmpty(),
+                        role = Role.Switch
+                    ) { onToggleGroup(it, toggleablePackages) }
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -500,26 +568,38 @@ private fun AppGroupCard(
                     fontSize = 13.sp,
                     modifier = Modifier.weight(1f)
                 )
-                SessionSwitch(allSelected)
+                SessionSwitch(checked = allSelected, enabled = toggleablePackages.isNotEmpty())
             }
             apps.forEach { app ->
-                val checked = app.packageName in blockedPackages
-                AppToggleRow(app, checked) { onToggleApp(app.packageName, it) }
+                val isAlwaysBlocked = app.packageName in permanentBlockedPackages
+                val checked = isAlwaysBlocked || (app.packageName in blockedPackages)
+                AppToggleRow(
+                    app = app,
+                    checked = checked,
+                    isAlwaysBlocked = isAlwaysBlocked
+                ) { onToggleApp(app.packageName, it) }
             }
         }
     }
 }
 
 @Composable
-private fun AppToggleRow(app: InstalledAppItem, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    val label = if (app.hasAppLimit) {
-        stringResource(R.string.session_apps_limit_set)
-    } else null
+private fun AppToggleRow(
+    app: InstalledAppItem,
+    checked: Boolean,
+    isAlwaysBlocked: Boolean = false,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val label = when {
+        isAlwaysBlocked -> stringResource(R.string.session_apps_always_blocked)
+        app.hasAppLimit -> stringResource(R.string.session_apps_limit_set)
+        else -> null
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .toggleable(checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .toggleable(checked, enabled = !isAlwaysBlocked, role = Role.Switch, onValueChange = onCheckedChange)
             .padding(vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -554,15 +634,16 @@ private fun AppToggleRow(app: InstalledAppItem, checked: Boolean, onCheckedChang
             )
             if (label != null) Text(label, color = FocusColors.TextSecondary, fontSize = 10.sp)
         }
-        SessionSwitch(checked)
+        SessionSwitch(checked = checked, enabled = !isAlwaysBlocked)
     }
 }
 
 @Composable
-private fun SessionSwitch(checked: Boolean) {
+private fun SessionSwitch(checked: Boolean, enabled: Boolean = true) {
     Switch(
         checked = checked,
         onCheckedChange = null,
+        enabled = enabled,
         colors = FocusColors.SwitchColors,
         modifier = Modifier.clearAndSetSemantics { }
     )

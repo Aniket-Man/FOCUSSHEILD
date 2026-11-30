@@ -154,6 +154,34 @@ object AdultDnsClassifier {
         return verdict
     }
 
+    /**
+     * Non-blocking lookup for hot Accessibility paths: returns an already-cached verdict immediately
+     * or schedules a background resolution invoking [onAdultDetected] if the domain is classified as adult.
+     */
+    fun classifyNonBlocking(domain: String, onAdultDetected: ((String) -> Unit)? = null): AdultDnsVerdict {
+        val clean = domain.trim().lowercase()
+        if (clean.isBlank() || !clean.contains('.')) return AdultDnsVerdict.UNKNOWN
+
+        cache[clean]?.let { entry ->
+            if (System.currentTimeMillis() < entry.expiresAt) return entry.verdict
+        }
+
+        val deferred = inFlight.computeIfAbsent(clean) {
+            classifierScope.async { resolveAndClassify(clean) }
+        }
+        if (onAdultDetected != null) {
+            deferred.invokeOnCompletion { throwable ->
+                if (throwable == null) {
+                    val result = cache[clean]?.verdict
+                    if (result == AdultDnsVerdict.ADULT) {
+                        onAdultDetected(clean)
+                    }
+                }
+            }
+        }
+        return AdultDnsVerdict.UNKNOWN
+    }
+
     private fun resolveAndClassify(domain: String): AdultDnsVerdict {
         val verdict = try {
             queryVerdict(domain)
@@ -172,6 +200,34 @@ object AdultDnsClassifier {
         waitCooldownUntil.remove(domain)
         Log.d(TAG, "Classified '$domain' as $verdict")
         return verdict
+    }
+
+    /**
+     * Non-blocking lookup for hot Accessibility paths: returns an already-cached verdict immediately
+     * or schedules a background resolution invoking [onAdultDetected] if the domain is classified as adult.
+     */
+    fun classifyNonBlocking(domain: String, onAdultDetected: ((String) -> Unit)? = null): AdultDnsVerdict {
+        val clean = domain.trim().lowercase()
+        if (clean.isBlank() || !clean.contains('.')) return AdultDnsVerdict.UNKNOWN
+
+        cache[clean]?.let { entry ->
+            if (System.currentTimeMillis() < entry.expiresAt) return entry.verdict
+        }
+
+        val deferred = inFlight.computeIfAbsent(clean) {
+            classifierScope.async { resolveAndClassify(clean) }
+        }
+        if (onAdultDetected != null) {
+            deferred.invokeOnCompletion { throwable ->
+                if (throwable == null) {
+                    val result = cache[clean]?.verdict
+                    if (result == AdultDnsVerdict.ADULT) {
+                        onAdultDetected(clean)
+                    }
+                }
+            }
+        }
+        return AdultDnsVerdict.UNKNOWN
     }
 
     private fun queryVerdict(domain: String): AdultDnsVerdict {

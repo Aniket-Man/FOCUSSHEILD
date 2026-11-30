@@ -8,11 +8,12 @@ import com.example.feature.youtube.detector.YouTubeDetectionRules
  * Whether a Focus Session — rather than the timed app-limit engine — is the blocking
  * authority for [packageName] right now (issue #73).
  *
- * A running session owns:
- * 1. Any foreground package while a Focus Session break (Manual or Pomodoro) is active.
- * 2. YouTube when YouTube Study Mode is enabled on the running session.
- * 3. Browser packages when Browser Study Mode is enabled on the running session.
- * 4. Packages explicitly included in [blockedPackages] while the session is RUNNING.
+ * A running session owns ONLY:
+ * - Packages explicitly included in [blockedPackages] while the session is RUNNING and NOT on break,
+ *   provided neither YouTube Study Mode nor Browser Study Mode exempts the package for study use.
+ *
+ * During breaks, YouTube Study Mode, and Browser Study Mode, the app remains accessible so
+ * Daily App Limits continue to enforce the user's daily time budget.
  */
 internal object FocusSessionAppLimitPolicy {
 
@@ -32,15 +33,12 @@ internal object FocusSessionAppLimitPolicy {
         isYouTubeStudyModeEnabled: Boolean = false,
         isBrowserStudyModeEnabled: Boolean = false
     ): Boolean {
-        if (isBreakActive && (sessionState == SessionState.RUNNING || sessionState == SessionState.PAUSED)) {
-            return true
-        }
-        if (sessionState != SessionState.RUNNING) return false
+        if (sessionState != SessionState.RUNNING || isBreakActive) return false
         if (isYouTubeStudyModeEnabled && YouTubeDetectionRules.isYouTubePackage(packageName)) {
-            return true
+            return false
         }
         if (isBrowserStudyModeEnabled && BrowserUrlDetector.isBrowserPackage(packageName)) {
-            return true
+            return false
         }
         return blockedPackages.contains(packageName)
     }

@@ -194,13 +194,31 @@ class AppLimitManager private constructor(
         } else {
             snapshot.session
         }
-        val elapsed = if (session.isPaused) {
-            // Still parked outside the app — keep the frozen clock and wait for the user to return.
-            session.elapsedMillis
+        val wallGap = restoreGapMillis(snapshot)
+        val now = System.currentTimeMillis()
+        val (elapsed, restoredPaused, restoredPauseTs) = if (session.isPaused) {
+            Triple(session.elapsedMillis, true, session.lastPauseTimestamp)
         } else {
-            session.elapsedMillis + restoreGapMillis(snapshot)
+            val usageResult = DeviceUsageStatsHelper.getTodayAppUsageResult(appContext, session.packageName)
+            val statsCappedDelta = if (!rolledFromAnotherDay && usageResult.status == UsageResult.UsageStatus.VALID) {
+                val effectiveSys = UsageBaselineStore.effectiveSystemUsage(
+                    appContext, session.packageName, today, usageResult.usageMillis
+                )
+                val deltaFromStart = (effectiveSys - session.initialDailyUsedMillis).coerceAtLeast(session.elapsedMillis)
+                minOf(wallGap, (deltaFromStart - session.elapsedMillis).coerceAtLeast(0L))
+            } else {
+                // Without valid UsageStats, avoid charging stale offline idle gaps as foreground use.
+                minOf(wallGap, 30_000L)
+            }
+            val serviceFg = com.example.core.accessibility.FocusAccessibilityService.isServiceRunning
+            val pausedNow = serviceFg && currentForegroundPackage != null && currentForegroundPackage != session.packageName
+            Triple(session.elapsedMillis + statsCappedDelta, pausedNow, if (pausedNow) now else 0L)
         }
-        val restored = session.copy(elapsedMillis = elapsed)
+        val restored = session.copy(
+            elapsedMillis = elapsed,
+            isPaused = restoredPaused,
+            lastPauseTimestamp = restoredPauseTs
+        )
         _activeSession.value = restored
         if (rolledFromAnotherDay) persistActiveSession()
 
@@ -309,6 +327,16 @@ class AppLimitManager private constructor(
         reentryGate.clear(packageName)
         clearOverlayDebounce(packageName)
         limitBlockRecordedAt.remove(packageName)
+        lastOverlayLaunchPerPackage.remove(packageName)
+        pendingOverlayIntents.remove(packageName)
+        overlayLaunchJobs.remove(packageName)?.cancel()
+        AppLimitFloatingOverlayManager.hideOverlayFor(packageName)
+        AppLimitOverlayActivity.dismissIfShowingFor(packageName)
+        if (_activeSession.value?.packageName == packageName) {
+            _activeSession.value = null
+            stopTicker()
+            clearPersistedSession()
+        }
         com.example.core.accessibility.FocusAccessibilityService.instance
             ?.clearAppLimitCheckDebounce(packageName)
     }
@@ -429,19 +457,14 @@ class AppLimitManager private constructor(
         val dailyLimitMillis = dailyLimitMinutes * 60 * 1000L
         val usageResult = DeviceUsageStatsHelper.getTodayAppUsageResult(appContext, packageName)
         val dbUsage = usage?.usedMillis ?: 0L
-
-        // Use system usage when valid. Only fall back to DB when permission is genuinely denied.
-        val accumulatedUsed = when (usageResult.status) {
-            UsageResult.UsageStatus.VALID -> usageResult.usageMillis
-            UsageResult.UsageStatus.PERMISSION_DENIED -> {
-                // Permission not granted — use DB as fallback (it's the only data we have)
-                dbUsage
-            }
-            else -> {
-                // QUERY_FAILED or NO_DATA — use DB as fallback
-                dbUsage
-            }
-        }
+        val rawSys = if (usageResult.status == UsageResult.UsageStatus.VALID) usageResult.usageMillis else null
+        val accumulatedUsed = UsageBaselineStore.effectiveUsedMillis(
+            context = appContext,
+            packageName = packageName,
+            dateString = todayDate,
+            rawSystemUsageMillis = rawSys,
+            dbUsedMillis = dbUsage
+        )
 
         // One millisecond-precision comparison decides exhaustion (issue #49, C2). The three
         // terms OR-ed here before (minute floor of the allowance, ms remainder, direct ms
@@ -653,14 +676,13 @@ class AppLimitManager private constructor(
             }
             val usageResult = DeviceUsageStatsHelper.getTodayAppUsageResult(appContext, packageName)
             val systemUsage = when (usageResult.status) {
-                UsageResult.UsageStatus.VALID -> usageResult.usageMillis
-                // Permission denied / query failure: the database is the only usable fallback.
-                // The old code used usageResult.usageMillis unconditionally, so a failed query
-                // looked like zero usage and the session was never clamped to the real allowance.
+                UsageResult.UsageStatus.VALID -> UsageBaselineStore.effectiveSystemUsage(
+                    appContext, packageName, todayDate, usageResult.usageMillis
+                )
                 else -> null
             }
             val dbUsage = usage?.usedMillis ?: 0L
-            val usedMillis = systemUsage ?: dbUsage
+            val usedMillis = if (systemUsage != null) maxOf(systemUsage, dbUsage) else dbUsage
 
             val dailyLimitMinutes = limit.dailyLimitMinutes
             val dailyLimitMillis = dailyLimitMinutes * 60 * 1000L
@@ -904,13 +926,13 @@ class AppLimitManager private constructor(
                     if (tickCount % 10 == 1) {
                         val usage = DeviceUsageStatsHelper.getTodayAppUsageResult(appContext, session.packageName)
                         usageElapsed = if (usage.status == UsageResult.UsageStatus.VALID) {
-                            val derived = usage.usageMillis - session.initialDailyUsedMillis
-                            // Negative delta = the daily window rolled past the session's
-                            // baseline (midnight, or a UsageStats reset). The sample is
-                            // meaningless — not "zero seconds used". It used to be coerced to 0,
-                            // which fed a non-null 0 into the override below and pinned elapsed
-                            // at its current value: the session then never expired and the
-                            // blocker for it never came back.
+                            val effectiveSys = UsageBaselineStore.effectiveSystemUsage(
+                                appContext,
+                                session.packageName,
+                                appLimitRepository.getTodayDateString(),
+                                usage.usageMillis
+                            )
+                            val derived = effectiveSys - session.initialDailyUsedMillis
                             if (derived >= 0L) derived else null
                         } else {
                             null
@@ -1131,7 +1153,10 @@ class AppLimitManager private constructor(
         // This ensures usedMillis reflects actual foreground time, not FocusShield timer increments.
         val usageResult = DeviceUsageStatsHelper.getTodayAppUsageResult(appContext, session.packageName)
         if (usageResult.status == UsageResult.UsageStatus.VALID) {
-            appLimitRepository.syncSystemUsage(session.packageName, session.appName, usageResult.usageMillis, todayDate)
+            val effectiveSys = UsageBaselineStore.effectiveSystemUsage(
+                appContext, session.packageName, todayDate, usageResult.usageMillis
+            )
+            appLimitRepository.syncSystemUsage(session.packageName, session.appName, effectiveSys, todayDate)
         }
     }
 

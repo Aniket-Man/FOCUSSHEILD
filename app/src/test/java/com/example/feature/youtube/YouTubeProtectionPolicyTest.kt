@@ -375,4 +375,37 @@ class YouTubeProtectionPolicyTest {
         assertTrue(ProtectionPolicy.isChannelApproved(null, "Physics Wallah - Alakh Pandey", approvedIds, approvedNames))
         assertFalse(ProtectionPolicy.isChannelApproved("randomchannel", "Random Gaming", approvedIds, approvedNames))
     }
+
+    @Test
+    fun testBlockShortsToggleRespectedWhenDisabledInStudyMode() {
+        val state = FocusProtectionState(
+            sessionId = "session_123",
+            sessionState = SessionState.RUNNING,
+            isAppBlockingEnabled = true,
+            isYouTubeStudyModeEnabled = true,
+            blockShorts = false,
+            blockHomeFeed = true
+        )
+        val shortsResult = YouTubeDetectionResult(
+            contentType = YouTubeContentType.SHORT,
+            isShort = true
+        )
+        val decision = ProtectionPolicy.evaluate("com.google.android.youtube", state, shortsResult)
+        assertEquals(ProtectionDecision.ALLOW_NAVIGATION, decision)
+    }
+
+    @Test
+    fun testBlockHomeFeedToggleRespectedWhenDisabledInStudyMode() {
+        val state = FocusProtectionState(
+            sessionId = "session_123",
+            sessionState = SessionState.RUNNING,
+            isAppBlockingEnabled = true,
+            isYouTubeStudyModeEnabled = true,
+            blockShorts = true,
+            blockHomeFeed = false
+        )
+        val homeResult = YouTubeDetectionResult(contentType = YouTubeContentType.YOUTUBE_HOME)
+        val decision = ProtectionPolicy.evaluate("com.google.android.youtube", state, homeResult)
+        assertEquals(ProtectionDecision.ALLOW_NAVIGATION, decision)
+    }
 }

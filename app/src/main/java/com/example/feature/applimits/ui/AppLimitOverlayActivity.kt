@@ -158,10 +158,10 @@ class AppLimitOverlayActivity : ComponentActivity() {
                     try {
                         val activePkg = com.example.core.accessibility.FocusAccessibilityService.instance
                             ?.rootInActiveWindow?.packageName?.toString()
-                        if (activePkg == null || activePkg != packageName) {
+                        if (!activePkg.isNullOrBlank() && activePkg != packageName) {
                             AppLimitManager.instance.onUserLeftDismissedApp(
                                 dismissedPackage = packageName,
-                                observedPackage = activePkg?.takeIf { it.isNotBlank() } ?: "com.android.launcher3"
+                                observedPackage = activePkg
                             )
                         }
                     } catch (_: Exception) {}

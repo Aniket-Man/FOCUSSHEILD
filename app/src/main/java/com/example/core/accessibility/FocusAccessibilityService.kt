@@ -167,37 +167,19 @@ class FocusAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Session state is the source of truth for every YouTube restriction.  Removing the
+        // Session state is the source of truth for every YouTube restriction. Removing the
         // Home warning here (rather than waiting for another YouTube accessibility event) makes
-        // a finished session restore normal YouTube behavior immediately.
+        // a paused or finished session restore normal YouTube behavior immediately.
         serviceScope.launch {
             com.example.feature.session.engine.FocusSessionManager.instance.sessionState.collectLatest { state ->
                 if (state != com.example.feature.session.domain.SessionState.RUNNING) {
                     com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
                     YouTubeContentBlockEngine.reset()
                     homeFeedPopupDismissed = false
-                    if (state != com.example.feature.session.domain.SessionState.PAUSED) {
-                        com.example.feature.youtube.ai.YouTubeAiStudyClassifier.syncActiveSessionId(null)
-                    }
-                    // The session a segment belongs to is over, so close it before `activeSession` is
-                    // cleared — the tracker stamps the segment with the session it opened under.
-                    dwellTracker()?.flush("session ended")
-                } else {
-                    val activeId = com.example.feature.session.engine.FocusSessionManager.instance.activeSession.value?.id
-                    com.example.feature.youtube.ai.YouTubeAiStudyClassifier.syncActiveSessionId(activeId)
-                    com.example.feature.youtube.ai.YouTubeAiStudyClassifier.warmUpModel()
+                    // The session segment is no longer actively running, so close it before
+                    // `activeSession` is cleared or paused.
+                    dwellTracker()?.flush("session not running ($state)")
                 }
-            }
-        }
-
-        com.example.feature.youtube.ai.YouTubeAiStudyClassifier.registerAsyncVerdictListener(aiVerdictListener)
-    }
-
-    private val aiVerdictListener: (com.example.feature.youtube.ai.YouTubeAiVerdict) -> Unit = { _ ->
-        mainThreadHandler.post {
-            val fg = lastForegroundPackage ?: "com.google.android.youtube"
-            if (YouTubeDetectionRules.isYouTubePackage(fg)) {
-                scheduleYouTubePostClickVerifications(fg)
             }
         }
     }
@@ -461,8 +443,7 @@ class FocusAccessibilityService : AccessibilityService() {
             // full YouTube Content Block Engine below owns YouTube in that case.
             val isYouTubeStudyModeActive = isYouTubePkg &&
                     (protectionState?.let {
-                        (it.sessionState == com.example.feature.session.domain.SessionState.RUNNING ||
-                                it.sessionState == com.example.feature.session.domain.SessionState.PAUSED) &&
+                        it.sessionState == com.example.feature.session.domain.SessionState.RUNNING &&
                                 it.isYouTubeStudyModeEnabled
                     } == true)
 
@@ -537,8 +518,9 @@ class FocusAccessibilityService : AccessibilityService() {
 
             // 1B. BROWSER WEBSITE BLOCKER FLOW (Auto Adult + Custom Distraction List)
             if (isBrowserPkg) {
-                val isSessionActive = protectionState?.isSessionActive == true
-                val isBrowserStudyMode = (protectionState?.isBrowserStudyModeEnabled != false) || isSessionActive
+                val isSessionRunning = protectionState?.sessionState == com.example.feature.session.domain.SessionState.RUNNING
+                val isBreakNow = protectionState?.isBreakActive == true && now < protectionState.breakEndsAt
+                val isBrowserStudyMode = protectionState?.isBrowserStudyModeEnabled == true
 
                 // Throttle URL inspection to avoid infinite loops
                 if ((eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || (now - lastBrowserInspectTimestamp) >= 200L) &&
@@ -549,7 +531,32 @@ class FocusAccessibilityService : AccessibilityService() {
                     val urlInfo = com.example.core.detector.BrowserUrlDetector.extractUrlAndDomain(rawPackageName, rootNode, event)
                     if (urlInfo != null) {
                         val siteEngine = try { com.example.feature.websiteblocker.engine.WebsiteBlockerEngine.instance } catch (e: Exception) { null }
-                        val siteDecision = siteEngine?.evaluateDomain(urlInfo.rawUrl, urlInfo.domain)
+                        val siteDecision = siteEngine?.evaluateDomain(
+                            rawUrl = urlInfo.rawUrl,
+                            domain = urlInfo.domain,
+                            nonBlockingDns = true,
+                            onAsyncBlocked = { asyncDecision ->
+                                mainThreadHandler.post {
+                                    if (lastForegroundPackage == rawPackageName &&
+                                        (System.currentTimeMillis() - lastBrowserBlockTimestamp) >= 1200L
+                                    ) {
+                                        val checkRoot = try { rootInActiveWindow } catch (_: Exception) { null }
+                                        val currentInfo = com.example.core.detector.BrowserUrlDetector
+                                            .extractUrlAndDomain(rawPackageName, checkRoot, null)
+                                        try { checkRoot?.recycle() } catch (_: Exception) {}
+                                        if (currentInfo?.domain.equals(asyncDecision.domain, ignoreCase = true)) {
+                                            lastBrowserBlockTimestamp = System.currentTimeMillis()
+                                            dwellTracker()?.flushBrowser("website blocked")
+                                            navigateBrowserAwayFromBlockedSite(rawPackageName, null)
+                                            com.example.core.overlay.FocusDisplayOverlayNotificationManager
+                                                .showAdultSiteBlockedHud(this, asyncDecision.domain)
+                                            com.example.core.notification.FocusShieldBlockNotificationHelper
+                                                .notifyAdultSiteBlocked(this, asyncDecision.domain)
+                                        }
+                                    }
+                                }
+                            }
+                        )
                         if (siteDecision is com.example.feature.websiteblocker.engine.WebsiteBlockDecision.Blocked) {
                             lastBrowserBlockTimestamp = now
                             dwellTracker()?.flushBrowser("website blocked")
@@ -592,7 +599,7 @@ class FocusAccessibilityService : AccessibilityService() {
                             }
                             evaluateAppLimitGate(rawPackageName, eventType, now, isYouTubePkg)
                             return
-                        } else if (isSessionActive && isBrowserStudyMode) {
+                        } else if (isSessionRunning && !isBreakNow && isBrowserStudyMode) {
                             dwellTracker()?.onAllowedBrowserContent(
                                 domain = urlInfo.domain,
                                 timestamp = now
@@ -611,23 +618,26 @@ class FocusAccessibilityService : AccessibilityService() {
                     return
                 }
 
-                val isSessionRunningOrPaused =
-                    protectionState.sessionState.name == "RUNNING" || protectionState.sessionState.name == "PAUSED"
+                val isSessionRunning = protectionState.sessionState == com.example.feature.session.domain.SessionState.RUNNING
                 val isBreakActiveNow = protectionState.isBreakActive && now < protectionState.breakEndsAt
 
-                if (isSessionRunningOrPaused && isBreakActiveNow) {
+                if (isSessionRunning && isBreakActiveNow) {
                     // During an active Manual or Pomodoro break, do not block YouTube or bill study time
                     com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
                     homeFeedPopupDismissed = false
                     lastBlockedYouTubeVideoKey = null
                     dwellTracker()?.flush("break active")
-                } else if (isSessionRunningOrPaused && !protectionState.isYouTubeStudyModeEnabled) {
+                } else if (isSessionRunning && !protectionState.isYouTubeStudyModeEnabled) {
                     // YouTube Study Mode disabled for this session: apply standard whole-app block if YouTube is in blockedPackages
                     com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
                     homeFeedPopupDismissed = false
                     lastBlockedYouTubeVideoKey = null
                     dwellTracker()?.flush("study mode disabled")
-                    if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                    if (isWindowStateChange ||
+                        (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+                            (now - lastStandardBlockerCheckTimestamp) >= 250L)
+                    ) {
+                        lastStandardBlockerCheckTimestamp = now
                         val decision = blockerManager.evaluateProtection(rawPackageName, now = now)
                         if (decision == ProtectionDecision.BLOCK) {
                             blockerManager.handleBlockedPackage(
@@ -638,7 +648,7 @@ class FocusAccessibilityService : AccessibilityService() {
                             return
                         }
                     }
-                } else if (isSessionRunningOrPaused) {
+                } else if (isSessionRunning) {
                     val isYouTubeWindowChange = isWindowStateChange
                     val isClickEvent = eventType == AccessibilityEvent.TYPE_VIEW_CLICKED
                     val isPlayerControlClick = isClickEvent &&
@@ -720,10 +730,10 @@ class FocusAccessibilityService : AccessibilityService() {
                             approvedChannelNames = protectionState.approvedChannelNames,
                             blockUnknownContent = protectionState.blockUnknownContent,
                             currentTime = now,
-                            activeSubject = protectionState.activeSubject,
-                            activeTopic = protectionState.activeTopic,
                             blockedChannelIds = protectionState.blockedChannelIds,
-                            blockedChannelNames = protectionState.blockedChannelNames
+                            blockedChannelNames = protectionState.blockedChannelNames,
+                            blockShorts = protectionState.blockShorts,
+                            blockHomeFeed = protectionState.blockHomeFeed
                         )
 
                         if (decision.needsExitFullScreenForVerification) {
@@ -796,43 +806,14 @@ class FocusAccessibilityService : AccessibilityService() {
                                 }
                                 YouTubeBlockVerdict.BLOCK_UNAPPROVED_CHANNEL,
                                 YouTubeBlockVerdict.BLOCK_UNKNOWN_CONTENT -> {
-                                    val chan = decision.detectedChannel ?: "YouTube Video"
+                                    val chan = decision.detectedChannel ?: "Unapproved Channel"
                                     val videoKey = "${decision.detectedChannel.orEmpty()}|${decision.detectedTitle.orEmpty()}"
                                     val didBlock = handleYouTubeUnapprovedChannelBlocked(rootNode, videoKey)
                                     if (didBlock) {
-                                        val allowOnceAction: (() -> Unit)? = if (!decision.detectedChannel.isNullOrBlank()) {
-                                            {
-                                                com.example.feature.youtube.ai.YouTubeAiStudyClassifier.allowChannelForCurrentSession(
-                                                    channelId = null,
-                                                    channelName = chan,
-                                                    sessionId = protectionState.sessionId
-                                                )
-                                                lastBlockedYouTubeVideoKey = null
-                                                com.example.core.notification.FocusShieldBlockNotificationHelper
-                                                    .cancelAiBlockedNotification(this)
-                                                android.widget.Toast.makeText(
-                                                    applicationContext,
-                                                    "Allowed $chan for this focus session",
-                                                    android.widget.Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        } else {
-                                            null
-                                        }
-                                        com.example.core.overlay.FocusDisplayOverlayNotificationManager.showAiVideoBlockedHud(
-                                            context = this,
-                                            channelName = chan,
-                                            reason = decision.reason,
-                                            latencyMs = decision.latencyMs,
-                                            onAllowAnyway = allowOnceAction
-                                        )
-                                        com.example.core.notification.FocusShieldBlockNotificationHelper.notifyAiVideoBlocked(
-                                            context = this,
-                                            channelName = chan,
-                                            videoTitle = decision.detectedTitle,
-                                            reason = decision.reason,
-                                            sessionId = protectionState.sessionId
-                                        )
+                                        com.example.core.overlay.FocusDisplayOverlayNotificationManager
+                                            .showChannelBlockedHud(this, chan)
+                                        com.example.core.notification.FocusShieldBlockNotificationHelper
+                                            .notifyChannelBlocked(this, chan, decision.detectedTitle)
                                     }
                                 }
                                 else -> {
@@ -1082,10 +1063,17 @@ class FocusAccessibilityService : AccessibilityService() {
         return when {
             isYouTubePkg -> {
                 // While a Study Mode session is active the full YouTube Content Block
-                // Engine (step 2) owns YouTube entirely, including Shorts. Otherwise the
-                // 24/7 Shorts toggle applies without a session.
+                // Engine (step 2) owns YouTube entirely, including Shorts. Otherwise check
+                // session Shorts blocking or the 24/7 global Shorts toggle.
                 if (isYouTubeStudyModeActive) false
-                else currentPreferences.isYouTubeShortsBlockingEnabled || currentPreferences.isShortsReelsAlwaysBlocked
+                else {
+                    val isSessionRunning = protectionState?.sessionState == com.example.feature.session.domain.SessionState.RUNNING
+                    val isBreakNow = protectionState?.isBreakActive == true && System.currentTimeMillis() < (protectionState.breakEndsAt)
+                    val isSessionShortsEnabled = isSessionRunning && !isBreakNow && (protectionState?.blockShorts == true)
+                    isSessionShortsEnabled ||
+                        currentPreferences.isYouTubeShortsBlockingEnabled ||
+                        currentPreferences.isShortsReelsAlwaysBlocked
+                }
             }
             packageName.contains("instagram") -> {
                 currentPreferences.isInstagramReelsBlockingEnabled || currentPreferences.isShortsReelsAlwaysBlocked || isSessionActive
@@ -1220,11 +1208,10 @@ class FocusAccessibilityService : AccessibilityService() {
                             ?: return@postDelayed
                         val sweepNow = System.currentTimeMillis()
                         val protectionState = blockerManager.getCurrentProtectionState(sweepNow)
-                        val isRunningOrPaused =
-                            protectionState.sessionState.name == "RUNNING" ||
-                            protectionState.sessionState.name == "PAUSED"
+                        val isRunning =
+                            protectionState.sessionState == com.example.feature.session.domain.SessionState.RUNNING
                         val isBreakNow = protectionState.isBreakActive && sweepNow < protectionState.breakEndsAt
-                        if (!isRunningOrPaused || isBreakNow || !protectionState.isYouTubeStudyModeEnabled) {
+                        if (!isRunning || isBreakNow || !protectionState.isYouTubeStudyModeEnabled) {
                             return@postDelayed
                         }
 
@@ -1249,10 +1236,10 @@ class FocusAccessibilityService : AccessibilityService() {
                             approvedChannelNames = protectionState.approvedChannelNames,
                             blockUnknownContent = protectionState.blockUnknownContent,
                             currentTime = sweepNow,
-                            activeSubject = protectionState.activeSubject,
-                            activeTopic = protectionState.activeTopic,
                             blockedChannelIds = protectionState.blockedChannelIds,
-                            blockedChannelNames = protectionState.blockedChannelNames
+                            blockedChannelNames = protectionState.blockedChannelNames,
+                            blockShorts = protectionState.blockShorts,
+                            blockHomeFeed = protectionState.blockHomeFeed
                         )
 
                         if (decision.needsExitFullScreenForVerification) {
@@ -1293,43 +1280,14 @@ class FocusAccessibilityService : AccessibilityService() {
                                 }
                                 YouTubeBlockVerdict.BLOCK_UNAPPROVED_CHANNEL,
                                 YouTubeBlockVerdict.BLOCK_UNKNOWN_CONTENT -> {
-                                    val chan = decision.detectedChannel ?: "YouTube Video"
+                                    val chan = decision.detectedChannel ?: "Unapproved Channel"
                                     val videoKey = "${decision.detectedChannel.orEmpty()}|${decision.detectedTitle.orEmpty()}"
                                     val didBlock = handleYouTubeUnapprovedChannelBlocked(rootNode, videoKey)
                                     if (didBlock) {
-                                        val allowOnceAction: (() -> Unit)? = if (!decision.detectedChannel.isNullOrBlank()) {
-                                            {
-                                                com.example.feature.youtube.ai.YouTubeAiStudyClassifier.allowChannelForCurrentSession(
-                                                    channelId = null,
-                                                    channelName = chan,
-                                                    sessionId = protectionState.sessionId
-                                                )
-                                                lastBlockedYouTubeVideoKey = null
-                                                com.example.core.notification.FocusShieldBlockNotificationHelper
-                                                    .cancelAiBlockedNotification(this)
-                                                android.widget.Toast.makeText(
-                                                    applicationContext,
-                                                    "Allowed $chan for this focus session",
-                                                    android.widget.Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        } else {
-                                            null
-                                        }
-                                        com.example.core.overlay.FocusDisplayOverlayNotificationManager.showAiVideoBlockedHud(
-                                            context = this,
-                                            channelName = chan,
-                                            reason = decision.reason,
-                                            latencyMs = decision.latencyMs,
-                                            onAllowAnyway = allowOnceAction
-                                        )
-                                        com.example.core.notification.FocusShieldBlockNotificationHelper.notifyAiVideoBlocked(
-                                            context = this,
-                                            channelName = chan,
-                                            videoTitle = decision.detectedTitle,
-                                            reason = decision.reason,
-                                            sessionId = protectionState.sessionId
-                                        )
+                                        com.example.core.overlay.FocusDisplayOverlayNotificationManager
+                                            .showChannelBlockedHud(this, chan)
+                                        com.example.core.notification.FocusShieldBlockNotificationHelper
+                                            .notifyChannelBlocked(this, chan, decision.detectedTitle)
                                     }
                                 }
                                 else -> {}
@@ -1736,7 +1694,6 @@ class FocusAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         isServiceRunning = false
         instance = null
-        com.example.feature.youtube.ai.YouTubeAiStudyClassifier.unregisterAsyncVerdictListener(aiVerdictListener)
         // Tear down bind-scoped work: collectors in serviceScope and any pending delayed
         // runnables (post-back navigation, search click) must not run against an unbound
         // service. onServiceConnected rebuilds the scope on the next bind (issue #16).
@@ -1758,7 +1715,6 @@ class FocusAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         isServiceRunning = false
         instance = null
-        com.example.feature.youtube.ai.YouTubeAiStudyClassifier.unregisterAsyncVerdictListener(aiVerdictListener)
         serviceScope.cancel()
         mainThreadHandler.removeCallbacksAndMessages(null)
         AccessibilityHelper.notifyServiceDisconnected()

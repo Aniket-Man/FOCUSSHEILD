@@ -1,7 +1,9 @@
 package com.example.feature.session.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,22 +25,33 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +72,7 @@ import com.example.R
 import com.example.core.design.FocusColors
 import com.example.core.design.FocusSpacing
 import com.example.core.ui.FocusStatusMessage
+import com.example.data.local.entity.SubjectEntity
 import com.example.data.model.SessionMode
 import com.example.feature.session.SessionSetupState
 
@@ -69,6 +83,9 @@ import com.example.feature.session.SessionSetupState
 @Composable
 internal fun ReferenceSessionSetupContent(
     setupState: SessionSetupState,
+    customSubjects: List<SubjectEntity> = emptyList(),
+    onToggleSubjectTag: (String) -> Unit = {},
+    onAddSubjectTag: (String) -> Unit = {},
     onModeSelected: (SessionMode) -> Unit,
     onOpenFocusTimePicker: () -> Unit,
     onOpenBreakPicker: () -> Unit,
@@ -79,6 +96,9 @@ internal fun ReferenceSessionSetupContent(
     onContinue: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showAddTagDialog by remember { mutableStateOf(false) }
+    var newTagName by remember { mutableStateOf("") }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -87,7 +107,7 @@ internal fun ReferenceSessionSetupContent(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = FocusSpacing.screenHorizontal)
             .padding(top = 12.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Box(
             Modifier
@@ -103,24 +123,33 @@ internal fun ReferenceSessionSetupContent(
             onSelected = onModeSelected
         )
 
+        SubjectTagStrip(
+            selectedSubject = setupState.selectedSubject,
+            customSubjects = customSubjects,
+            onToggleSubjectTag = onToggleSubjectTag,
+            onOpenAddTag = {
+                newTagName = ""
+                showAddTagDialog = true
+            }
+        )
+
         Surface(
             color = FocusColors.SurfaceVariant,
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column {
+                val isStopwatch = setupState.selectedMode == SessionMode.STOPWATCH
+                val isPomodoro = setupState.selectedMode == SessionMode.POMODORO
                 SetupActionRow(
                     label = stringResource(R.string.session_sheet_focus_time),
-                    value = if (setupState.selectedMode == SessionMode.STOPWATCH) {
+                    value = if (isStopwatch) {
                         stringResource(R.string.session_sheet_open_ended)
                     } else {
-                        pluralStringResource(
-                            R.plurals.session_sheet_minutes,
-                            if (setupState.selectedMode == SessionMode.POMODORO) setupState.pomodoroFocusMinutes else setupState.durationMinutes,
-                            if (setupState.selectedMode == SessionMode.POMODORO) setupState.pomodoroFocusMinutes else setupState.durationMinutes
-                        )
+                        val mins = if (isPomodoro) setupState.pomodoroFocusMinutes else setupState.durationMinutes
+                        pluralStringResource(R.plurals.session_sheet_minutes, mins, mins)
                     },
-                    onClick = onOpenFocusTimePicker
+                    onClick = if (isStopwatch) null else onOpenFocusTimePicker
                 )
                 Box(
                     Modifier
@@ -131,22 +160,27 @@ internal fun ReferenceSessionSetupContent(
                 )
                 SetupActionRow(
                     label = stringResource(R.string.session_sheet_breaks),
-                    value = pluralStringResource(
-                        R.plurals.session_sheet_break_count,
-                        setupState.numberOfBreaks,
-                        setupState.numberOfBreaks
-                    ),
-                    onClick = onOpenBreakPicker
+                    value = if (isPomodoro) {
+                        stringResource(R.string.session_setup_break_minutes, setupState.pomodoroShortBreakMinutes)
+                    } else {
+                        pluralStringResource(
+                            R.plurals.session_sheet_break_count,
+                            setupState.numberOfBreaks,
+                            setupState.numberOfBreaks
+                        )
+                    },
+                    onClick = if (isPomodoro) null else onOpenBreakPicker
                 )
             }
         }
 
+        val effectiveBlockedCount = (setupState.blockedAppPackages + setupState.permanentBlockedPackages).size
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             BlockedAppsSetupCard(
-                blockedCount = setupState.blockedAppPackages.size,
+                blockedCount = effectiveBlockedCount,
                 onClick = onOpenSelectApps,
                 modifier = Modifier.weight(1f)
             )
@@ -163,10 +197,151 @@ internal fun ReferenceSessionSetupContent(
         )
 
         ReferencePrimaryButton(
-            text = stringResource(R.string.session_sheet_continue),
+            text = stringResource(R.string.session_sheet_start_now),
             onClick = onContinue,
             enabled = !setupState.isLoadingPreferences,
             testTag = "session_setup_continue_button"
+        )
+    }
+
+    if (showAddTagDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddTagDialog = false },
+            containerColor = FocusColors.Surface,
+            titleContentColor = FocusColors.TextPrimary,
+            textContentColor = FocusColors.TextSecondary,
+            title = {
+                Text(
+                    text = stringResource(R.string.session_sheet_new_tag_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = newTagName,
+                    onValueChange = { newTagName = it },
+                    label = { Text(stringResource(R.string.session_sheet_tag_name)) },
+                    placeholder = { Text(stringResource(R.string.session_sheet_tag_example)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = FocusColors.Primary,
+                        unfocusedBorderColor = FocusColors.CardBorderSubtle,
+                        focusedTextColor = FocusColors.TextPrimary,
+                        unfocusedTextColor = FocusColors.TextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (newTagName.isNotBlank()) {
+                            onAddSubjectTag(newTagName.trim())
+                            showAddTagDialog = false
+                            newTagName = ""
+                        }
+                    },
+                    enabled = newTagName.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FocusColors.Primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    Text(stringResource(R.string.session_sheet_save_tag), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddTagDialog = false }) {
+                    Text(stringResource(R.string.action_cancel), color = FocusColors.TextSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SubjectTagStrip(
+    selectedSubject: String,
+    customSubjects: List<SubjectEntity>,
+    onToggleSubjectTag: (String) -> Unit,
+    onOpenAddTag: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = stringResource(R.string.session_sheet_subject_tag),
+            color = FocusColors.TextSecondary,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+        )
+        customSubjects.forEach { subject ->
+            val selected = selectedSubject.equals(subject.name, ignoreCase = true)
+            SubjectChipPill(
+                label = subject.name,
+                selected = selected,
+                onClick = { onToggleSubjectTag(subject.name) }
+            )
+        }
+        if (selectedSubject.isNotBlank() &&
+            customSubjects.none { it.name.equals(selectedSubject, ignoreCase = true) }
+        ) {
+            SubjectChipPill(
+                label = selectedSubject,
+                selected = true,
+                onClick = { onToggleSubjectTag(selectedSubject) }
+            )
+        }
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(FocusColors.SurfaceVariant)
+                .border(1.dp, FocusColors.CardBorderSubtle, CircleShape)
+                .clickable(role = Role.Button, onClick = onOpenAddTag)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = null,
+                tint = FocusColors.Primary,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = stringResource(R.string.session_sheet_add_tag),
+                color = FocusColors.Primary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun SubjectChipPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (selected) FocusColors.EmeraldLight else FocusColors.SurfaceVariant)
+            .border(
+                width = 1.dp,
+                color = if (selected) FocusColors.EmeraldSuccess else FocusColors.CardBorderSubtle,
+                shape = CircleShape
+            )
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) FocusColors.EmeraldText else FocusColors.TextPrimary,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
         )
     }
 }
@@ -216,11 +391,13 @@ private fun SessionModeTabs(selected: SessionMode, onSelected: (SessionMode) -> 
 }
 
 @Composable
-private fun SetupActionRow(label: String, value: String, onClick: () -> Unit) {
+private fun SetupActionRow(label: String, value: String, onClick: (() -> Unit)?) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
+            .then(
+                if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier
+            )
             .padding(horizontal = 18.dp, vertical = 19.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -236,8 +413,10 @@ private fun SetupActionRow(label: String, value: String, onClick: () -> Unit) {
             style = MaterialTheme.typography.bodyLarge,
             maxLines = 1
         )
-        Spacer(Modifier.width(6.dp))
-        Icon(Icons.Rounded.ChevronRight, null, tint = FocusColors.TextMuted)
+        if (onClick != null) {
+            Spacer(Modifier.width(6.dp))
+            Icon(Icons.Rounded.ChevronRight, null, tint = FocusColors.TextMuted)
+        }
     }
 }
 
@@ -305,16 +484,22 @@ private fun UltraFocusSetupCard(onClick: () -> Unit, modifier: Modifier = Modifi
             .testTag("ultra_focus_setup_card")
     ) {
         Box(Modifier.fillMaxSize().padding(18.dp)) {
-            Text(
-                text = stringResource(R.string.pro_label),
-                color = FocusColors.ProGold,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 11.sp,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color.Black)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Bolt, null, tint = FocusColors.ProGold)
+                }
+                Spacer(Modifier.weight(1f))
+                Icon(Icons.Rounded.ChevronRight, null, tint = Color.Black)
+            }
             Icon(
                 Icons.Rounded.Bolt,
                 contentDescription = null,
@@ -347,11 +532,13 @@ private fun UltraFocusSetupCard(onClick: () -> Unit, modifier: Modifier = Modifi
 internal fun UltraFocusSettingsContent(
     setupState: SessionSetupState,
     isSaving: Boolean,
+    onBack: () -> Unit,
     onToggleStrict: (Boolean) -> Unit,
     onToggleStudyMode: (Boolean) -> Unit,
     onToggleUninstall: (Boolean) -> Unit,
     onToggleNotifications: (Boolean) -> Unit,
-    onToggleHomeScreen: (Boolean) -> Unit,
+    onToggleSplitScreen: (Boolean) -> Unit,
+    onToggleFloatingWindow: (Boolean) -> Unit,
     errorMessage: String?,
     onDismissError: () -> Unit,
     onStartFocus: () -> Unit,
@@ -373,14 +560,32 @@ internal fun UltraFocusSettingsContent(
                 .clip(CircleShape)
                 .background(FocusColors.ControlBorder)
         )
-        Spacer(Modifier.height(30.dp))
-        Text(
-            text = stringResource(R.string.session_ultra_focus_settings),
-            color = FocusColors.TextPrimary,
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-            modifier = Modifier.semantics { heading() }
-        )
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("ultra_focus_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(R.string.action_back),
+                    tint = FocusColors.TextPrimary
+                )
+            }
+            Text(
+                text = stringResource(R.string.session_ultra_focus_settings),
+                color = FocusColors.TextPrimary,
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                modifier = Modifier.semantics { heading() }
+            )
+        }
+        Spacer(Modifier.height(14.dp))
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -422,11 +627,20 @@ internal fun UltraFocusSettingsContent(
                 onCheckedChange = onToggleNotifications
             )
             UltraFocusToggleCard(
-                icon = Icons.Rounded.Home,
-                title = stringResource(R.string.session_ultra_home),
-                checked = setupState.isBlockHomeScreenEnabled,
+                icon = Icons.Rounded.Layers,
+                title = stringResource(R.string.session_sheet_split),
+                body = stringResource(R.string.session_sheet_split_body),
+                checked = setupState.isBlockSplitScreenEnabled,
                 enabled = !isSaving,
-                onCheckedChange = onToggleHomeScreen
+                onCheckedChange = onToggleSplitScreen
+            )
+            UltraFocusToggleCard(
+                icon = Icons.Rounded.PictureInPictureAlt,
+                title = stringResource(R.string.session_sheet_floating),
+                body = stringResource(R.string.session_sheet_floating_body),
+                checked = setupState.isBlockFloatingWindowEnabled,
+                enabled = !isSaving,
+                onCheckedChange = onToggleFloatingWindow
             )
         }
         Spacer(Modifier.height(18.dp))

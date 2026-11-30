@@ -13,8 +13,8 @@ enum class YouTubeBlockVerdict {
 }
 
 /**
- * Result of evaluating the current YouTube screen against Study Mode rules,
- * approved channels, and user keyword lists.
+ * Result of evaluating the current YouTube screen against manual Study Mode rules
+ * and user-approved study channels.
  */
 data class YouTubeBlockDecision(
     val verdict: YouTubeBlockVerdict,
@@ -24,9 +24,7 @@ data class YouTubeBlockDecision(
     val matchedKeyword: String? = null,
     val isShorts: Boolean = false,
     val isAdPlaying: Boolean = false,
-    val needsExitFullScreenForVerification: Boolean = false,
-    val aiCategory: String? = null,
-    val latencyMs: Long? = null
+    val needsExitFullScreenForVerification: Boolean = false
 ) {
     companion object {
         val ALLOW_NAVIGATION = YouTubeBlockDecision(
@@ -53,43 +51,10 @@ data class YouTubeBlockDecision(
             isAdPlaying = isAdPlaying
         )
 
-        fun approvedByAi(
-            channel: String?,
-            title: String?,
-            reason: String,
-            category: String? = null,
-            latencyMs: Long? = null,
-            isAdPlaying: Boolean = false
-        ): YouTubeBlockDecision = YouTubeBlockDecision(
-            verdict = YouTubeBlockVerdict.ALLOW,
-            reason = reason,
-            detectedTitle = title,
-            detectedChannel = channel,
-            isAdPlaying = isAdPlaying,
-            aiCategory = category,
-            latencyMs = latencyMs
-        )
-
-        fun blockedByAi(
-            channel: String?,
-            title: String?,
-            reason: String,
-            category: String? = null,
-            latencyMs: Long? = null,
-            matchedKeyword: String? = null
-        ): YouTubeBlockDecision = YouTubeBlockDecision(
-            verdict = YouTubeBlockVerdict.BLOCK_UNAPPROVED_CHANNEL,
-            reason = reason,
-            detectedTitle = title,
-            detectedChannel = channel,
-            matchedKeyword = matchedKeyword,
-            aiCategory = category,
-            latencyMs = latencyMs
-        )
-
-        fun blockedChannel(channel: String?, keyword: String? = null): YouTubeBlockDecision = YouTubeBlockDecision(
+        fun blockedChannel(channel: String?, title: String? = null, keyword: String? = null): YouTubeBlockDecision = YouTubeBlockDecision(
             verdict = YouTubeBlockVerdict.BLOCK_UNAPPROVED_CHANNEL,
             reason = keyword?.let { "Matched block keyword: $it" } ?: "Channel not on approved list",
+            detectedTitle = title,
             detectedChannel = channel,
             matchedKeyword = keyword
         )

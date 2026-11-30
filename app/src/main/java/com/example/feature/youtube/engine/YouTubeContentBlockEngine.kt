@@ -140,8 +140,7 @@ object YouTubeContentBlockEngine {
         approvedChannelNames: Set<String>,
         blockedChannelIds: Set<String> = emptySet(),
         blockedChannelNames: Set<String> = emptySet(),
-        currentTime: Long = System.currentTimeMillis(),
-        enableAiClassification: Boolean = true
+        currentTime: Long = System.currentTimeMillis()
     ): Boolean {
         if (rootNode == null) return true
 
@@ -174,18 +173,14 @@ object YouTubeContentBlockEngine {
         }
 
         // While in Full-Screen mode, the portrait channel header is hidden and overlays may show
-        // "More videos" recommendations. Keep the sandbox locked unless the video title changed above.
+        // "More videos" recommendations. Keep the sandbox locked unless the video title changed above
+        // or a non-approved channel is explicitly visible on a subscribe control.
         if (YouTubeNodeExtractor.isFullScreenVideoPlayback(rootNode)) {
-            return true
-        }
-
-        val identity = YouTubeNodeExtractor.extractChannelIdentity(rootNode)
-        if (identity.isIdentifiable) {
-            val temporarilyAllowed = com.example.feature.youtube.ai.YouTubeAiStudyClassifier.isChannelTemporarilyAllowed(
-                identity.channelHandle,
-                identity.channelName
-            )
-            if (!temporarilyAllowed && isChannelIdentityApproved(identity, blockedChannelIds, blockedChannelNames)) {
+            val fsChannel = YouTubeNodeExtractor.extractChannelFromSubscribeButton(rootNode)
+            if (!fsChannel.isNullOrBlank() &&
+                (!isChannelApproved(fsChannel, approvedChannelIds, approvedChannelNames) ||
+                    isChannelApproved(fsChannel, blockedChannelIds, blockedChannelNames))
+            ) {
                 com.example.feature.youtube.detector.YouTubePlaybackSandbox.onVideoNavigationOccurred(currentTime)
                 lastApprovedVideoKey = null
                 lastApprovedChannel = null
@@ -193,30 +188,20 @@ object YouTubeContentBlockEngine {
                 currentVideoFirstSeenAt = currentTime
                 return false
             }
+            return true
+        }
 
-            if (!temporarilyAllowed && isChannelIdentityApproved(identity, approvedChannelIds, approvedChannelNames)) {
-                val distractionSignal = com.example.feature.youtube.ai.YouTubeAiStudyClassifier
-                    .checkObviousDistractionSafety(strictHeaderTitle, identity.preferredDisplay)
-                if (distractionSignal != null) {
-                    com.example.feature.youtube.detector.YouTubePlaybackSandbox.onVideoNavigationOccurred(currentTime)
-                    lastApprovedVideoKey = null
-                    lastApprovedChannel = null
-                    lastApprovedHandle = null
-                    currentVideoFirstSeenAt = currentTime
-                    return false
-                }
-            }
-
-            if (!enableAiClassification) {
-                val isApproved = isChannelIdentityApproved(identity, approvedChannelIds, approvedChannelNames)
-                if (!isApproved) {
-                    com.example.feature.youtube.detector.YouTubePlaybackSandbox.onVideoNavigationOccurred(currentTime)
-                    lastApprovedVideoKey = null
-                    lastApprovedChannel = null
-                    lastApprovedHandle = null
-                    currentVideoFirstSeenAt = currentTime
-                    return false
-                }
+        val identity = YouTubeNodeExtractor.extractChannelIdentity(rootNode)
+        if (identity.isIdentifiable) {
+            val isBlocked = isChannelIdentityApproved(identity, blockedChannelIds, blockedChannelNames)
+            val isApproved = !isBlocked && isChannelIdentityApproved(identity, approvedChannelIds, approvedChannelNames)
+            if (!isApproved) {
+                com.example.feature.youtube.detector.YouTubePlaybackSandbox.onVideoNavigationOccurred(currentTime)
+                lastApprovedVideoKey = null
+                lastApprovedChannel = null
+                lastApprovedHandle = null
+                currentVideoFirstSeenAt = currentTime
+                return false
             }
         }
 
@@ -224,10 +209,7 @@ object YouTubeContentBlockEngine {
     }
 
     /**
-     * Evaluates the current YouTube screen and returns the block decision.
-     * Combines 0ms Trusted/Blocked channel overrides, 0ms L1/L2 AI verdict cache,
-     * 0ms high-confidence heuristics, speculative search pre-warming, and
-     * non-blocking `gemini-3.5-flash-lite` classification.
+     * Evaluates the current YouTube screen and returns the manual Study Mode block decision.
      */
     fun evaluate(
         rootNode: AccessibilityNodeInfo?,
@@ -236,11 +218,10 @@ object YouTubeContentBlockEngine {
         approvedChannelNames: Set<String>,
         blockUnknownContent: Boolean = true,
         currentTime: Long = System.currentTimeMillis(),
-        activeSubject: String = "",
-        activeTopic: String = "",
         blockedChannelIds: Set<String> = emptySet(),
         blockedChannelNames: Set<String> = emptySet(),
-        enableAiClassification: Boolean = true
+        blockShorts: Boolean = true,
+        blockHomeFeed: Boolean = true
     ): YouTubeBlockDecision {
         if (event?.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             val (clickedChan, clickedTitle) = YouTubeNodeExtractor.extractClickedVideoCardIdentity(event)
@@ -253,8 +234,8 @@ object YouTubeContentBlockEngine {
 
         if (rootNode == null) return YouTubeBlockDecision.ALLOW_NAVIGATION
 
-        // 1. SHORTS: every short is blocked instantly, regardless of channel or content.
-        val isShorts = YouTubeNodeExtractor.detectShorts(rootNode, event)
+        // 1. SHORTS: blocked when Shorts blocking is enabled.
+        val isShorts = blockShorts && YouTubeNodeExtractor.detectShorts(rootNode, event)
         if (isShorts) {
             resetVideoTracking()
             return YouTubeBlockDecision.shorts()
@@ -264,22 +245,9 @@ object YouTubeContentBlockEngine {
         val isWatchPage = YouTubeNodeExtractor.detectWatchPage(rootNode)
         if (!isWatchPage) {
             resetVideoTracking()
-            return if (YouTubeNodeExtractor.isHomeFeed(rootNode)) {
+            return if (blockHomeFeed && YouTubeNodeExtractor.isHomeFeed(rootNode)) {
                 YouTubeBlockDecision.HOME_FEED
             } else {
-                // Speculative Pre-Warming (Layer 3): while user browses Search Results or Channel Pages,
-                // pre-classify visible video cards in the background so tapping any result resolves in 0ms!
-                if (enableAiClassification) {
-                    val candidates = YouTubeNodeExtractor.extractVisibleSearchCandidateTitles(rootNode)
-                    if (candidates.isNotEmpty()) {
-                        com.example.feature.youtube.ai.YouTubeAiStudyClassifier.prewarmSearchCandidates(
-                            candidates = candidates,
-                            activeSubject = activeSubject,
-                            activeTopic = activeTopic,
-                            currentTime = currentTime
-                        )
-                    }
-                }
                 YouTubeBlockDecision.ALLOW_NAVIGATION
             }
         }
@@ -306,7 +274,6 @@ object YouTubeContentBlockEngine {
         val recentClickedTitle = pendingClickedTitle?.takeIf { (currentTime - pendingClickedAt) in 0L..8000L }
         val title = extractedTitle ?: recentClickedTitle
         val identity = if (isFullScreen) {
-            // In full-screen mode, only accept strict portrait header signals if explicitly present
             YouTubeNodeExtractor.WatchChannelIdentity(
                 channelHandle = null,
                 channelName = YouTubeNodeExtractor.extractChannelFromSubscribeButton(rootNode)
@@ -327,36 +294,18 @@ object YouTubeContentBlockEngine {
             !extractedTitle.isNullOrBlank() &&
             extractedTitle.equals(prevTitleBeforeClick, ignoreCase = true)
 
-        // 3.0 Check Session-Scoped "Allow Anyway" Bypass first (0ms)
-        val isTemporarilyAllowed = com.example.feature.youtube.ai.YouTubeAiStudyClassifier.isChannelTemporarilyAllowed(
-            channelId = identity.channelHandle,
-            channelName = identity.channelName ?: fallbackChannel ?: pendingClickedChannel
-        )
-
-        // Check Blocked Channel Override (0ms) unless temporarily allowed for this session
-        val isHandleBlockedOverride = !isTemporarilyAllowed && !identity.channelHandle.isNullOrBlank() &&
+        // Explicit Blocked Channel Override (0ms)
+        val isHandleBlockedOverride = !identity.channelHandle.isNullOrBlank() &&
                 isChannelApproved(identity.channelHandle, blockedChannelIds, blockedChannelNames)
-        val isNameBlockedOverride = !isTemporarilyAllowed && !identity.channelName.isNullOrBlank() &&
+        val isNameBlockedOverride = !identity.channelName.isNullOrBlank() &&
                 isChannelApproved(identity.channelName, blockedChannelIds, blockedChannelNames)
-        val isFallbackBlockedOverride = !isTemporarilyAllowed && !fallbackChannel.isNullOrBlank() &&
+        val isFallbackBlockedOverride = !fallbackChannel.isNullOrBlank() &&
                 isChannelApproved(fallbackChannel, blockedChannelIds, blockedChannelNames)
         if (isHandleBlockedOverride || isNameBlockedOverride || isFallbackBlockedOverride) {
             val blockedChan = identity.preferredDisplay ?: fallbackChannel ?: "Blocked Channel"
-            com.example.feature.youtube.ai.YouTubeAiStudyClassifier.recordLocalChannelHit(
-                channelName = blockedChan,
-                videoTitle = title,
-                isAllowed = false,
-                currentTime = currentTime
-            )
             com.example.feature.youtube.detector.YouTubePlaybackSandbox.exitSandbox()
             isCurrentlyOnApprovedWatchPage = false
-            return YouTubeBlockDecision.blockedByAi(
-                channel = blockedChan,
-                title = title,
-                reason = "Entertainment channel '$blockedChan' is blocked",
-                category = "CHANNEL_BLOCKED",
-                latencyMs = 0L
-            )
+            return YouTubeBlockDecision.blockedChannel(blockedChan, title)
         }
 
         val isHandleApproved = !identity.channelHandle.isNullOrBlank() &&
@@ -366,135 +315,29 @@ object YouTubeContentBlockEngine {
         val isFallbackApproved = !fallbackChannel.isNullOrBlank() &&
                 isChannelApproved(fallbackChannel, approvedChannelIds, approvedChannelNames)
 
-        // Mixed-content safety check: if channel is approved (and not bypassed via "Allow Anyway"),
-        // block obvious gaming/prank/vlog/music uploads on the spot in 0ms without changing channel approval.
         val anyChannelApproved = isHandleApproved || isNameApproved || isFallbackApproved
-        if (!isTemporarilyAllowed && anyChannelApproved && !title.isNullOrBlank()) {
-            val matchedDistraction = com.example.feature.youtube.ai.YouTubeAiStudyClassifier
-                .checkObviousDistractionSafety(title, identity.preferredDisplay ?: fallbackChannel)
-            if (matchedDistraction != null) {
-                val chanLabel = identity.preferredDisplay ?: fallbackChannel ?: "Approved Channel"
-                com.example.feature.youtube.ai.YouTubeAiStudyClassifier.recordLocalChannelHit(
-                    channelName = chanLabel,
-                    videoTitle = title,
-                    isAllowed = false,
-                    currentTime = currentTime
-                )
-                com.example.feature.youtube.detector.YouTubePlaybackSandbox.exitSandbox()
-                isCurrentlyOnApprovedWatchPage = false
-                return YouTubeBlockDecision.blockedByAi(
-                    channel = chanLabel,
-                    title = title,
-                    reason = "Distraction upload ('$matchedDistraction') blocked on $chanLabel",
-                    category = "DISTRACTION_SAFETY",
-                    latencyMs = 0L
-                )
-            }
-        }
-
-        var hasPositiveChannelIdentification = identity.isIdentifiable || !fallbackChannel.isNullOrBlank() || isTemporarilyAllowed
-        var isPositivelyApproved = isTemporarilyAllowed || anyChannelApproved
+        var hasPositiveChannelIdentification = identity.isIdentifiable || !fallbackChannel.isNullOrBlank()
+        var isPositivelyApproved = anyChannelApproved
         var approvedChannelFromCardClick: String? = null
 
         val clickedChan = pendingClickedChannel
         val clickedTitle = pendingClickedTitle
         val clickedAge = currentTime - pendingClickedAt
-        if ((!clickedChan.isNullOrBlank() || !clickedTitle.isNullOrBlank()) && clickedAge in 0L..6000L) {
-            val isClickedTemporarilyAllowed = com.example.feature.youtube.ai.YouTubeAiStudyClassifier
-                .isChannelTemporarilyAllowed(null, clickedChan)
-            val isClickedChanBlocked = !isClickedTemporarilyAllowed && !clickedChan.isNullOrBlank() &&
-                    isChannelApproved(clickedChan, blockedChannelIds, blockedChannelNames)
-            val isClickedChanApproved = isClickedTemporarilyAllowed || (!isClickedChanBlocked && !clickedChan.isNullOrBlank() &&
-                    isChannelApproved(clickedChan, approvedChannelIds, approvedChannelNames))
-            if (isClickedChanBlocked && clickedAge >= 150L) {
+        if (!clickedChan.isNullOrBlank() && clickedAge in 0L..6000L) {
+            val isClickedChanBlocked = isChannelApproved(clickedChan, blockedChannelIds, blockedChannelNames)
+            val isClickedChanApproved = !isClickedChanBlocked &&
+                    isChannelApproved(clickedChan, approvedChannelIds, approvedChannelNames)
+            if ((isClickedChanBlocked || !isClickedChanApproved) &&
+                clickedAge >= 150L &&
+                !isStillShowingOldVideoImmediatelyAfterClick &&
+                (!hasPositiveChannelIdentification || isClickedChanBlocked)
+            ) {
                 pendingClickedChannel = null
                 pendingClickedTitle = null
-                com.example.feature.youtube.ai.YouTubeAiStudyClassifier.recordLocalChannelHit(
-                    channelName = clickedChan,
-                    videoTitle = clickedTitle ?: title,
-                    isAllowed = false,
-                    currentTime = currentTime
-                )
                 com.example.feature.youtube.detector.YouTubePlaybackSandbox.exitSandbox()
                 isCurrentlyOnApprovedWatchPage = false
-                return YouTubeBlockDecision.blockedByAi(
-                    channel = clickedChan ?: "Blocked Channel",
-                    title = clickedTitle ?: title,
-                    reason = "Entertainment channel '$clickedChan' is blocked",
-                    category = "CHANNEL_BLOCKED",
-                    latencyMs = 0L
-                )
-            } else if (!isClickedChanApproved && clickedAge >= 150L && (isStillShowingOldVideoImmediatelyAfterClick || !hasPositiveChannelIdentification)) {
-                val candidateTitle = clickedTitle ?: title
-                if (enableAiClassification) {
-                    if (!candidateTitle.isNullOrBlank()) {
-                        val aiOutcome = com.example.feature.youtube.ai.YouTubeAiStudyClassifier.evaluateWatchVideo(
-                            videoTitle = candidateTitle,
-                            channelName = clickedChan,
-                            channelHandle = identity.channelHandle,
-                            activeSubject = activeSubject,
-                            activeTopic = activeTopic,
-                            approvedChannelIds = approvedChannelIds,
-                            approvedChannelNames = approvedChannelNames,
-                            blockedChannelIds = blockedChannelIds,
-                            blockedChannelNames = blockedChannelNames,
-                            currentTime = currentTime
-                        )
-                        when (aiOutcome) {
-                            is com.example.feature.youtube.ai.YouTubeAiEvaluationOutcome.Decided -> {
-                                pendingClickedChannel = null
-                                pendingClickedTitle = null
-                                if (aiOutcome.verdict.isAllowed) {
-                                    hasPositiveChannelIdentification = true
-                                    isPositivelyApproved = true
-                                    approvedChannelFromCardClick = clickedChan ?: aiOutcome.verdict.channelName
-                                } else {
-                                    com.example.feature.youtube.detector.YouTubePlaybackSandbox.exitSandbox()
-                                    isCurrentlyOnApprovedWatchPage = false
-                                    return YouTubeBlockDecision.blockedByAi(
-                                        channel = clickedChan ?: aiOutcome.verdict.channelName,
-                                        title = candidateTitle,
-                                        reason = aiOutcome.verdict.reason,
-                                        category = aiOutcome.verdict.category,
-                                        latencyMs = aiOutcome.verdict.latencyMs
-                                    )
-                                }
-                            }
-                            is com.example.feature.youtube.ai.YouTubeAiEvaluationOutcome.VerifyingAsync -> {
-                                return YouTubeBlockDecision(
-                                    verdict = YouTubeBlockVerdict.ALLOW_NAVIGATION,
-                                    reason = "AI verifying channel...",
-                                    detectedTitle = candidateTitle,
-                                    detectedChannel = clickedChan
-                                )
-                            }
-                        }
-                    }
-                } else if (!clickedChan.isNullOrBlank()) {
-                    pendingClickedChannel = null
-                    pendingClickedTitle = null
-                    com.example.feature.youtube.detector.YouTubePlaybackSandbox.exitSandbox()
-                    isCurrentlyOnApprovedWatchPage = false
-                    return YouTubeBlockDecision.blockedChannel(clickedChan)
-                }
+                return YouTubeBlockDecision.blockedChannel(clickedChan, clickedTitle ?: title)
             } else if (isClickedChanApproved && !hasPositiveChannelIdentification) {
-                val matchedClickedDistraction = if (!isClickedTemporarilyAllowed) {
-                    com.example.feature.youtube.ai.YouTubeAiStudyClassifier
-                        .checkObviousDistractionSafety(clickedTitle ?: title, clickedChan)
-                } else null
-                if (matchedClickedDistraction != null) {
-                    pendingClickedChannel = null
-                    pendingClickedTitle = null
-                    com.example.feature.youtube.detector.YouTubePlaybackSandbox.exitSandbox()
-                    isCurrentlyOnApprovedWatchPage = false
-                    return YouTubeBlockDecision.blockedByAi(
-                        channel = clickedChan ?: "Approved Channel",
-                        title = clickedTitle ?: title,
-                        reason = "Distraction upload ('$matchedClickedDistraction') blocked",
-                        category = "DISTRACTION_SAFETY",
-                        latencyMs = 0L
-                    )
-                }
                 val titleMatchesClicked = clickedTitle.isNullOrBlank() ||
                         title.isNullOrBlank() ||
                         title.equals(clickedTitle, ignoreCase = true) ||
@@ -517,26 +360,17 @@ object YouTubeContentBlockEngine {
         }
 
         // 3.1 ACTIVE SESSION LATCH & SAFE PLAYBACK SANDBOX:
-        // Keep approved status locked across full-screen transitions, hidden player controls (title == null),
-        // and portrait scrolling as long as the video title has not changed to a different video.
         val isInPostClickCooldown = currentTime < com.example.feature.youtube.detector.YouTubePlaybackSandbox.navigationCooldownUntil
         val isSandboxActiveForPlayback = com.example.feature.youtube.detector.YouTubePlaybackSandbox.isSandboxActive
         val isSameOrHiddenTitle = title == null ||
                 lastApprovedVideoKey == null ||
                 currentVideoKey.equals(lastApprovedVideoKey, ignoreCase = true)
 
-        val isAiLatchedForCurrentVideo = !lastApprovedVideoKey.isNullOrBlank() &&
-                (title.isNullOrBlank() || title.equals(lastApprovedVideoKey, ignoreCase = true)) &&
-                !lastApprovedChannel.isNullOrBlank() &&
-                (!hasPositiveChannelIdentification ||
-                        identity.channelName.equals(lastApprovedChannel, ignoreCase = true) ||
-                        identity.preferredDisplay.equals(lastApprovedChannel, ignoreCase = true))
-
-        val isLatchedApproved = isAiLatchedForCurrentVideo || (!hasPositiveChannelIdentification && (
+        val isLatchedApproved = !hasPositiveChannelIdentification && (
             (!isInPostClickCooldown && lastApprovedChannel != null && isSameOrHiddenTitle) ||
             (isFullScreen && lastApprovedChannel != null && isSameOrHiddenTitle) ||
             isSandboxActiveForPlayback
-        ))
+        )
 
         val approved = isPositivelyApproved || isLatchedApproved
         val displayChannel = when {
@@ -571,27 +405,29 @@ object YouTubeContentBlockEngine {
                     title = title ?: lastSeenVideoTitle,
                     isAdPlaying = true
                 )
+            } else if (hasPositiveChannelIdentification && !isStillShowingOldVideoImmediatelyAfterClick) {
+                // Underlying channel is already identified as unapproved — block immediately without waiting for the ad.
+                com.example.feature.youtube.detector.YouTubePlaybackSandbox.exitSandbox()
+                isCurrentlyOnApprovedWatchPage = false
+                return YouTubeBlockDecision.blockedChannel(displayChannel ?: "Unapproved Channel", title)
             } else {
-                // Pre-roll ad is playing; allow ad while waiting for main video or evaluate via AI if title known
                 val withinAdWait = (currentTime - currentVideoFirstSeenAt) < AD_MAX_WAIT_FOR_CHANNEL_MILLIS
                 if (withinAdWait) {
                     return YouTubeBlockDecision(
                         verdict = YouTubeBlockVerdict.ALLOW_NAVIGATION,
-                        reason = "Pre-roll ad playing; waiting for video verification",
+                        reason = "Pre-roll ad playing; waiting for channel verification",
                         detectedTitle = title,
                         isAdPlaying = true
                     )
                 } else {
                     isCurrentlyOnApprovedWatchPage = false
-                    return YouTubeBlockDecision.blockedChannel("Unapproved Video Ad")
+                    return YouTubeBlockDecision.blockedChannel("Unapproved Video Ad", title)
                 }
             }
         }
 
         // 3.3 NORMAL VIDEO PLAYBACK (No Ad):
         if (approved) {
-            // Immediately record the approved channel and video key so switching to full screen
-            // at any moment (even within the first second of playback) preserves the approved lock.
             if (!isStillShowingOldVideoImmediatelyAfterClick) {
                 if (currentVideoKey != null) {
                     lastApprovedVideoKey = currentVideoKey
@@ -605,15 +441,6 @@ object YouTubeContentBlockEngine {
 
             val canEnterSandboxNow = (isPositivelyApproved || isLatchedApproved) &&
                 com.example.feature.youtube.detector.YouTubePlaybackSandbox.canEnterSandbox(title, currentTime)
-
-            if (isPositivelyApproved && !isStillShowingOldVideoImmediatelyAfterClick && !isTemporarilyAllowed) {
-                com.example.feature.youtube.ai.YouTubeAiStudyClassifier.recordLocalChannelHit(
-                    channelName = displayChannel ?: lastApprovedChannel,
-                    videoTitle = title ?: lastApprovedVideoKey ?: lastSeenVideoTitle,
-                    isAllowed = true,
-                    currentTime = currentTime
-                )
-            }
 
             if (canEnterSandboxNow) {
                 com.example.feature.youtube.detector.YouTubePlaybackSandbox.enterSandbox(
@@ -631,97 +458,16 @@ object YouTubeContentBlockEngine {
             )
         }
 
-        val elapsedForCurrentVideo = currentTime - currentVideoFirstSeenAt
-
-        // 3.3B CONTEXT-AWARE AI STUDY MODE CLASSIFICATION:
-        // When Context-Aware AI Study Mode is enabled, AI is the authority for whether a video is study content.
-        // We NEVER block simply because a channel is not on a manual approved list!
-        if (enableAiClassification) {
-            val effectiveTitleForAi = title
-                ?: lastSeenVideoTitle?.takeIf { elapsedForCurrentVideo < 3000L }
-                ?: if (elapsedForCurrentVideo >= 1800L) displayChannel else null
-
-            val alreadyAutoExitedForFullScreen = isFullScreen &&
-                (currentVideoKey ?: "__unverified_fullscreen__") == lastFullScreenVerifyExitKey &&
-                (currentTime - lastFullScreenVerifyExitAt) <= 6000L
-            if (!effectiveTitleForAi.isNullOrBlank() &&
-                (!isFullScreen || hasPositiveChannelIdentification || alreadyAutoExitedForFullScreen)
-            ) {
-                val aiOutcome = com.example.feature.youtube.ai.YouTubeAiStudyClassifier.evaluateWatchVideo(
-                    videoTitle = effectiveTitleForAi,
-                    channelName = displayChannel,
-                    channelHandle = identity.channelHandle,
-                    activeSubject = activeSubject,
-                    activeTopic = activeTopic,
-                    approvedChannelIds = approvedChannelIds,
-                    approvedChannelNames = approvedChannelNames,
-                    blockedChannelIds = blockedChannelIds,
-                    blockedChannelNames = blockedChannelNames,
-                    currentTime = currentTime
-                )
-                when (aiOutcome) {
-                    is com.example.feature.youtube.ai.YouTubeAiEvaluationOutcome.Decided -> {
-                        val verdict = aiOutcome.verdict
-                        if (verdict.isAllowed) {
-                            val effectiveChannel = displayChannel ?: verdict.channelName.ifBlank { "AI Verified Study" }
-                            if (!isStillShowingOldVideoImmediatelyAfterClick) {
-                                currentVideoKey = effectiveTitleForAi
-                                lastApprovedVideoKey = effectiveTitleForAi
-                                lastApprovedChannel = effectiveChannel
-                                if (!identity.channelHandle.isNullOrBlank()) {
-                                    lastApprovedHandle = identity.channelHandle
-                                }
-                                isCurrentlyOnApprovedWatchPage = true
-                            }
-                            if (com.example.feature.youtube.detector.YouTubePlaybackSandbox.canEnterSandbox(effectiveTitleForAi, currentTime)) {
-                                com.example.feature.youtube.detector.YouTubePlaybackSandbox.enterSandbox(
-                                    channel = com.example.feature.youtube.detector.ChannelIdentityInfo(
-                                        channelName = effectiveChannel,
-                                        channelHandle = identity.channelHandle ?: lastApprovedHandle
-                                    ),
-                                    title = effectiveTitleForAi
-                                )
-                            }
-                            return YouTubeBlockDecision.approvedByAi(
-                                channel = effectiveChannel,
-                                title = effectiveTitleForAi,
-                                reason = verdict.reason,
-                                category = verdict.category,
-                                latencyMs = verdict.latencyMs
-                            )
-                        } else {
-                            com.example.feature.youtube.detector.YouTubePlaybackSandbox.exitSandbox()
-                            isCurrentlyOnApprovedWatchPage = false
-                            return YouTubeBlockDecision.blockedByAi(
-                                channel = displayChannel ?: verdict.channelName,
-                                title = effectiveTitleForAi,
-                                reason = verdict.reason,
-                                category = verdict.category,
-                                latencyMs = verdict.latencyMs
-                            )
-                        }
-                    }
-                    is com.example.feature.youtube.ai.YouTubeAiEvaluationOutcome.VerifyingAsync -> {
-                        return YouTubeBlockDecision(
-                            verdict = YouTubeBlockVerdict.ALLOW_NAVIGATION,
-                            reason = "AI verifying study content...",
-                            detectedTitle = effectiveTitleForAi,
-                            detectedChannel = displayChannel
-                        )
-                    }
-                }
-            }
-        } else if (hasPositiveChannelIdentification) {
-            // Legacy channel-only mode (when enableAiClassification == false)
+        // 3.3B Manual Channel Whitelist Mode: identified non-approved channels are blocked immediately.
+        if (hasPositiveChannelIdentification) {
             com.example.feature.youtube.detector.YouTubePlaybackSandbox.exitSandbox()
             isCurrentlyOnApprovedWatchPage = false
-            return YouTubeBlockDecision.blockedChannel(displayChannel)
+            return YouTubeBlockDecision.blockedChannel(displayChannel, title)
         }
 
+        val elapsedForCurrentVideo = currentTime - currentVideoFirstSeenAt
+
         // 3.4 UNVERIFIED VIDEO IN FULL SCREEN:
-        // If a brand-new or unverified video is playing in full-screen mode and its channel metadata
-        // is hidden because full-screen mode hides the portrait watch header, auto-exit full screen once
-        // so FocusShield can read the portrait channel header and verify instead of falsely blocking.
         if (isFullScreen && elapsedForCurrentVideo >= 900L) {
             val fsKey = currentVideoKey ?: "__unverified_fullscreen__"
             val canAutoExitFs = fsKey != lastFullScreenVerifyExitKey ||
@@ -734,12 +480,12 @@ object YouTubeContentBlockEngine {
             }
         }
 
-        // 4. Video title/channel metadata not rendered yet: wait briefly, then treat as unknown.
+        // 4. Channel metadata not rendered yet: wait briefly, then treat as unknown.
         val withinGrace = elapsedForCurrentVideo < CHANNEL_METADATA_GRACE_MILLIS
         if (withinGrace) {
             return YouTubeBlockDecision(
                 verdict = YouTubeBlockVerdict.ALLOW_NAVIGATION,
-                reason = "Waiting for video metadata for AI check"
+                reason = "Waiting for channel metadata"
             )
         }
 
@@ -966,16 +712,19 @@ object YouTubeContentBlockEngine {
 
     private fun extractSignificantWords(text: String): List<String> {
         return text.lowercase(Locale.ROOT)
-            .replace(Regex("[^a-z0-9]"), " ")
+            .replace(Regex("[^\\p{L}\\p{N}]"), " ")
             .split(" ")
             .filter { it.length >= 2 && it !in listOf("the", "and", "official", "channel", "video", "hindi", "english") }
     }
 
     private fun matchWords(wordsA: List<String>, wordsB: List<String>): Boolean {
         if (wordsA.isEmpty() || wordsB.isEmpty()) return false
-        val overlap = wordsA.intersect(wordsB.toSet())
-        return (overlap.isNotEmpty() && overlap.size == minOf(wordsA.size, wordsB.size) && overlap.any { it.length >= 3 }) ||
-                overlap.count { it.length >= 3 } >= 2
+        if (wordsA == wordsB) return true
+        val setA = wordsA.toSet()
+        val setB = wordsB.toSet()
+        if (setA == setB) return true
+        val overlap = setA.intersect(setB)
+        return overlap.count { it.length >= 3 } >= 2
     }
 
     private fun isFuzzyMatch(a: String, b: String): Boolean {
