@@ -132,10 +132,10 @@ object FocusColors {
 
     // --- DARK PALETTE ---
     val DarkPalette = FocusColorPalette(
-        primary = Color(0xFFA78BFA), // vibrant purple-400
+        primary = Color(0xFF9254F5),
         primaryDark = Color(0xFF7C3AED), // purple-600
         primaryLight = Color(0xFFC084FC), // purple-300
-        primaryContainer = Color(0xFF352048), // deep purple dark container
+        primaryContainer = Color(0xFF241533),
         onPrimaryContainer = Color(0xFFF3E8FF),
         gradientStart = Color(0xFF9333EA),
         gradientEnd = Color(0xFF6D28D9),
@@ -148,16 +148,16 @@ object FocusColors {
         amberLight = Color(0xFF36260E),
         cyanBlue = Color(0xFF38BDF8),
         cyanLight = Color(0xFF122C42),
-        background = Color(0xFF21152F), // Requested dark mode background
-        surface = Color(0xFF2B1D3D), // elevated dark surface
-        surfaceVariant = Color(0xFF322247), // card background
-        surfaceSubtle = Color(0xFF3D2A54), // chip/border background
-        cardBorder = Color(0xFF4C3668), // card border
-        cardBorderSubtle = Color(0xFF3B2754),
+        background = Color(0xFF000000),
+        surface = Color(0xFF111114),
+        surfaceVariant = Color(0xFF19191D),
+        surfaceSubtle = Color(0xFF222228),
+        cardBorder = Color(0xFF303035),
+        cardBorderSubtle = Color(0xFF242429),
         controlBorder = Color(0xFFA592BF),
         textPrimary = Color(0xFFFFFFFF), // pure white text
-        textSecondary = Color(0xFFD4C4EA), // soft lavender
-        textMuted = Color(0xFFA592BF),
+        textSecondary = Color(0xFFB6B6BF),
+        textMuted = Color(0xFF92929C),
         textOnDark = Color(0xFFFFFFFF),
         textOnDarkMuted = Color(0xFFE9D5FF),
         pomodoroGreen = Color(0xFF22C55E),

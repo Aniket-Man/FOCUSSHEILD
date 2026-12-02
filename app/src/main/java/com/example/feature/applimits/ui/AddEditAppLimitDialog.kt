@@ -1,6 +1,11 @@
 package com.example.feature.applimits.ui
 
 import android.util.Log
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -62,6 +67,7 @@ import com.example.core.ui.FocusSearchField
 import com.example.core.ui.FocusStatusMessage
 import com.example.core.ui.FocusSwitchRow
 import com.example.data.repository.AppLimitWriteResult
+import com.example.feature.blocks.UsageLimitPickerSheet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -108,6 +114,7 @@ fun AddEditAppLimitDialog(
     var minutesError by rememberSaveable(selectedPackage) { mutableStateOf<String?>(null) }
     var emergencyError by rememberSaveable(selectedPackage) { mutableStateOf<String?>(null) }
     var confirmStrict by rememberSaveable { mutableStateOf(false) }
+    var showLimitPicker by rememberSaveable { mutableStateOf(false) }
     val minutesFocus = remember { FocusRequester() }
     val emergencyFocus = remember { FocusRequester() }
     val maxPickerHeight = LocalConfiguration.current.screenHeightDp.dp * 0.85f
@@ -122,7 +129,6 @@ fun AddEditAppLimitDialog(
         val emergency = if (strict) 0 else emergencyText.toIntOrNull()
         if (minutes == null || minutes !in 1..1440) {
             minutesError = context.getString(R.string.limits_minutes_error)
-            minutesFocus.requestFocus()
             return
         }
         if (emergency == null || emergency !in 0..10) {
@@ -157,7 +163,21 @@ fun AddEditAppLimitDialog(
         contentColor = FocusColors.TextPrimary,
         modifier = Modifier.testTag("app_limit_editor")
     ) {
-        if (selectedPackage == null) {
+        if (showLimitPicker && selectedPackage != null) {
+            val current = minutesText.toIntOrNull()?.coerceIn(1, 1439) ?: 45
+            UsageLimitPickerSheet(
+                appName = selectedName ?: selectedApp?.appName ?: "App",
+                appIcon = selectedApp?.icon ?: existing?.appIcon,
+                initialHours = current / 60,
+                initialMinutes = current % 60,
+                onClose = { showLimitPicker = false },
+                onConfirm = { hours, minutes ->
+                    minutesText = (hours * 60 + minutes).toString()
+                    minutesError = null
+                    showLimitPicker = false
+                }
+            )
+        } else if (selectedPackage == null) {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = maxPickerHeight).navigationBarsPadding().imePadding(),
                 verticalArrangement = Arrangement.spacedBy(FocusSpacing.sm)) {
                 item {
@@ -178,14 +198,22 @@ fun AddEditAppLimitDialog(
                     }
                 }
                 items(filteredApps, key = { it.packageName }) { app ->
-                    FocusActionRow(title = app.appName,
-                        description = app.packageName,
-                        value = if (app.isStrictLocked) stringResource(R.string.limits_strict_status)
-                            else if (app.isAlreadyLimited) stringResource(R.string.limits_edit_existing) else null,
-                        onClick = {
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = !busy) {
                             if (app.isStrictLocked) feedback = context.getString(R.string.limits_strict_locked)
                             else { selectedPackage = app.packageName; selectedName = app.appName; feedback = null }
-                        }, modifier = Modifier.testTag("limit_app_${app.packageName}"), enabled = !busy)
+                        }.padding(horizontal = FocusSpacing.screenHorizontal, vertical = 12.dp)
+                            .testTag("limit_app_${app.packageName}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        app.icon?.let { Image(it.toBitmap(96, 96).asImageBitmap(), contentDescription = null, modifier = Modifier.size(48.dp)) }
+                        Column(Modifier.weight(1f)) {
+                            Text(app.appName, style = MaterialTheme.typography.titleMedium)
+                            Text("Installed application", style = MaterialTheme.typography.bodySmall, color = FocusColors.TextSecondary)
+                        }
+                        Text(if (app.isStrictLocked) "Locked" else if (app.isAlreadyLimited) "Edit" else "+ Add", color = FocusColors.Primary)
+                    }
                 }
                 if (!loadingApps && filteredApps.isEmpty() && appsLoadError == null) item {
                     Column(Modifier.padding(FocusSpacing.screenHorizontal)) {
@@ -208,21 +236,9 @@ fun AddEditAppLimitDialog(
                 if (!fixedApp) TextButton(onClick = { if (!busy) selectedPackage = null }, enabled = !busy) {
                     Text(stringResource(R.string.limits_change_app))
                 }
-                OutlinedTextField(minutesText, { minutesText = it; minutesError = null },
-                    label = { Text(stringResource(R.string.limits_daily_minutes)) }, enabled = !busy && !locked,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true,
-                    isError = minutesError != null,
-                    supportingText = { Text(minutesError ?: stringResource(R.string.limits_minutes_hint)) },
-                    modifier = Modifier.fillMaxWidth().focusRequester(minutesFocus).testTag("limit_minutes_input"))
-                FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(FocusSpacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(FocusSpacing.xs)) {
-                    listOf(10, 15, 30, 45, 60, 90, 120).forEach { minutes ->
-                        FilterChip(selected = minutesText.toIntOrNull() == minutes,
-                            onClick = { minutesText = minutes.toString(); minutesError = null }, enabled = !busy && !locked,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            label = { Text(pluralStringResource(R.plurals.limits_minutes, minutes, minutes)) })
-                    }
-                }
+                FocusActionRow(title = "Limit", value = minutesText.toIntOrNull()?.let { "${it / 60}h ${it % 60}m" } ?: "Set limit",
+                    onClick = { showLimitPicker = true }, enabled = !busy && !locked,
+                    modifier = Modifier.testTag("limit_minutes_input"))
                 FocusSwitchRow(stringResource(R.string.limits_strict_label), strict, { strict = it }, enabled = !busy && !locked,
                     description = stringResource(R.string.limits_strict_body), modifier = Modifier.testTag("limit_strict_switch"))
                 FocusSwitchRow(stringResource(R.string.limits_reminders), reminders, { reminders = it }, enabled = !busy && !locked,
@@ -242,7 +258,8 @@ fun AddEditAppLimitDialog(
     }
     BackHandler {
         if (!busy) {
-            if (confirmStrict) confirmStrict = false
+            if (showLimitPicker) showLimitPicker = false
+            else if (confirmStrict) confirmStrict = false
             else if (selectedPackage != null && !fixedApp) selectedPackage = null
             else onDismiss()
         }
