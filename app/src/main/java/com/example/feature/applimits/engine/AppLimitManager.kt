@@ -1206,6 +1206,14 @@ class AppLimitManager private constructor(
             return
         }
 
+        // YouTube Study Mode has its own over-the-display Home-feed nudge.  If that nudge is
+        // still present when a timed app-limit prompt is raised, both windows compete for the
+        // same accessibility overlay layer and the limit prompt can be hidden or appear
+        // unresponsive.  Queue its removal before adding the authoritative app-limit blocker.
+        if (com.example.feature.youtube.detector.YouTubeDetectionRules.isYouTubePackage(packageName)) {
+            com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
+        }
+
         MediaPauseHelper.pauseMedia(appContext)
 
         // Try floating window overlay directly over the limited app first
@@ -1591,3 +1599,4 @@ enum class AppLimitOverlayMode {
     SESSION_COMPLETE,
     DAILY_LIMIT_REACHED
 }
+

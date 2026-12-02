@@ -312,6 +312,24 @@ class FocusAccessibilityService : AccessibilityService() {
             val blockerManager = try { FocusBlockerManager.instance } catch (e: Exception) { null }
             val appLimitManager = try { AppLimitManager.instance } catch (e: Exception) { null }
 
+            // A timed app-limit blocker is authoritative while it is visible.  YouTube can emit
+            // content/window events behind the non-focusable blocker and its Study Mode engine
+            // may otherwise add a second full-screen Home-feed popup on top of the limit sheet.
+            // Stop that competing flow and skip the rest of this event until the user answers the
+            // limit prompt.  This is especially important on YouTube because both overlays use an
+            // accessibility window and Android does not guarantee their z-order.
+            val appLimitBlockerVisible =
+                com.example.feature.applimits.ui.AppLimitOverlayActivity.isVisibleFor(rawPackageName) ||
+                        com.example.feature.applimits.ui.AppLimitFloatingOverlayManager.isShowingFor(rawPackageName)
+            if (appLimitBlockerVisible) {
+                if (YouTubeDetectionRules.isYouTubePackage(rawPackageName)) {
+                    com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
+                    homeFeedPopupDismissed = true
+                }
+                evaluateAppLimitGate(rawPackageName, eventType, now, YouTubeDetectionRules.isYouTubePackage(rawPackageName))
+                return
+            }
+
             val activeWindowPackage = if (rawPackageName != lastForegroundPackage || eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
                 try { getEventRootNode()?.packageName?.toString() } catch (_: Exception) { null }
             } else {
@@ -1692,3 +1710,4 @@ class FocusAccessibilityService : AccessibilityService() {
         Log.d(tag, "FocusAccessibilityService interrupted.")
     }
 }
+

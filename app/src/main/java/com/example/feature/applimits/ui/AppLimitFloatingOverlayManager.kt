@@ -285,6 +285,10 @@ object AppLimitFloatingOverlayManager {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.BOTTOM
             setBackgroundColor(Color.parseColor("#CC08090C"))
+            // Consume taps on the scrim itself so YouTube cannot continue receiving touches
+            // through the blocker while the user is deciding how to proceed.
+            isClickable = true
+            setOnClickListener { /* intentionally consume scrim taps */ }
         }
 
         // Sheet: full-width, rounded top corners, slides up from the bottom edge.
@@ -1254,3 +1258,4 @@ object AppLimitFloatingOverlayManager {
         }
     }
 }
+
