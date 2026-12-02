@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -71,17 +72,19 @@ fun UsageLimitPickerSheet(
     initialHours: Int = 1,
     initialMinutes: Int = 30,
     onClose: () -> Unit,
-    onConfirm: (hours: Int, minutes: Int) -> Unit
+    onConfirm: (hours: Int, minutes: Int) -> Unit,
+    title: String = "$appName Usage limit",
+    confirmLabel: String = "Confirm Limit"
 ) {
     val hoursList = remember { (0..23).toList() }
-    val minutesList = remember { (0..55 step 5).toList() }
+    val minutesList = remember { (0..59).toList() }
 
     val itemHeight = 52.dp
+    val itemHeightPx = with(LocalDensity.current) { itemHeight.toPx() }
 
     val initialHourIndex = remember { hoursList.indexOf(initialHours).coerceAtLeast(0) }
     val initialMinuteIndex = remember {
-        val closest5 = (initialMinutes / 5) * 5
-        minutesList.indexOf(closest5).coerceAtLeast(0)
+        minutesList.indexOf(initialMinutes).coerceAtLeast(0)
     }
 
     val hoursLazyState = rememberLazyListState(initialFirstVisibleItemIndex = initialHourIndex)
@@ -92,14 +95,14 @@ fun UsageLimitPickerSheet(
 
     val selectedHour by remember {
         derivedStateOf {
-            val idx = hoursLazyState.firstVisibleItemIndex
+            val idx = (hoursLazyState.firstVisibleItemIndex + if (hoursLazyState.firstVisibleItemScrollOffset >= itemHeightPx / 2) 1 else 0).coerceIn(hoursList.indices)
             hoursList.getOrElse(idx) { 0 }
         }
     }
 
     val selectedMinute by remember {
         derivedStateOf {
-            val idx = minutesLazyState.firstVisibleItemIndex
+            val idx = (minutesLazyState.firstVisibleItemIndex + if (minutesLazyState.firstVisibleItemScrollOffset >= itemHeightPx / 2) 1 else 0).coerceIn(minutesList.indices)
             minutesList.getOrElse(idx) { 0 }
         }
     }
@@ -153,7 +156,7 @@ fun UsageLimitPickerSheet(
                 Spacer(modifier = Modifier.width(10.dp))
 
                 Text(
-                    text = "$appName Usage limit",
+                    text = title,
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontWeight = FontWeight.Bold,
                         color = FocusColors.TextPrimary,
@@ -356,7 +359,7 @@ fun UsageLimitPickerSheet(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        // 3. Suggested Limit Banner
+        /* Suggestions are omitted until they can be calculated from actual usage.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -398,7 +401,7 @@ fun UsageLimitPickerSheet(
             )
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(24.dp)) */
 
         // 4. Large Bottom Confirm Button
         val totalMinutes = (selectedHour * 60) + selectedMinute
@@ -425,7 +428,7 @@ fun UsageLimitPickerSheet(
                 .testTag("wheel_confirm_limit_button")
         ) {
             Text(
-                text = if (isValid) "Confirm Limit (${if (selectedHour > 0) "${selectedHour}h " else ""}${selectedMinute}m)" else "Select a valid limit",
+                text = if (isValid) "$confirmLabel (${if (selectedHour > 0) "${selectedHour}h " else ""}${selectedMinute}m)" else "Select a valid limit",
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp

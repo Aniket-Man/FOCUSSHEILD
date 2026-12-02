@@ -2,6 +2,10 @@ package com.example.core.util
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -412,6 +416,9 @@ object YouTubeChannelSearchEngine {
     )
 
     private var liveSuggestionsCache: List<YouTubeChannelSearchResult>? = null
+    private val searchCache = object : LinkedHashMap<String, List<YouTubeChannelSearchResult>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<YouTubeChannelSearchResult>>?): Boolean = size > 32
+    }
 
     /**
      * Fast local search against the curated catalog.
@@ -446,22 +453,16 @@ object YouTubeChannelSearchEngine {
             "@PhysicsWallah"
         )
 
-        val fetchedList = mutableListOf<YouTubeChannelSearchResult>()
-        for (handle in handlesToFetch) {
+        val fetchedList = coroutineScope { handlesToFetch.map { handle -> async {
             try {
-                val live = fetchChannelByHandle(handle)
-                if (live != null) {
-                    fetchedList.add(live)
-                } else {
-                    val fallback = CURATED_CATALOG.find { it.handle.equals(handle, ignoreCase = true) }
-                    if (fallback != null) fetchedList.add(fallback)
-                }
+                fetchChannelByHandle(handle) ?: CURATED_CATALOG.find { it.handle.equals(handle, ignoreCase = true) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Error fetching suggested channel $handle: ${e.message}")
-                val fallback = CURATED_CATALOG.find { it.handle.equals(handle, ignoreCase = true) }
-                if (fallback != null) fetchedList.add(fallback)
+                CURATED_CATALOG.find { it.handle.equals(handle, ignoreCase = true) }
             }
-        }
+        } }.awaitAll().filterNotNull() }
 
         if (fetchedList.isNotEmpty()) {
             liveSuggestionsCache = fetchedList
@@ -572,6 +573,8 @@ object YouTubeChannelSearchEngine {
             }
 
             null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Error fetching channel by handle $handle: ${e.message}")
             null
@@ -584,6 +587,8 @@ object YouTubeChannelSearchEngine {
      */
     suspend fun searchChannels(query: String, categoryFilter: String = "All"): List<YouTubeChannelSearchResult> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
+        val cacheKey = "${trimmed.lowercase()}|${categoryFilter.lowercase()}"
+        synchronized(searchCache) { searchCache[cacheKey] }?.let { return@withContext it }
 
         // 1. If query is empty, return curated catalog filtered by category
         if (trimmed.isEmpty()) {
@@ -611,6 +616,8 @@ object YouTubeChannelSearchEngine {
                     seenIds.add(directResult.handle.lowercase())
                     seenIds.add(directResult.channelId.lowercase())
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Direct handle fetch failed: ${e.message}")
             }
@@ -625,6 +632,8 @@ object YouTubeChannelSearchEngine {
                     results.add(res)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Live search web query encountered error: ${e.message}")
         }
@@ -663,9 +672,13 @@ object YouTubeChannelSearchEngine {
             val categoryFiltered = results.filter {
                 it.category.equals(categoryFilter, ignoreCase = true) || it.category == "Custom"
             }
-            if (categoryFiltered.isNotEmpty()) return@withContext categoryFiltered
+            if (categoryFiltered.isNotEmpty()) {
+                synchronized(searchCache) { searchCache[cacheKey] = categoryFiltered }
+                return@withContext categoryFiltered
+            }
         }
 
+        synchronized(searchCache) { searchCache[cacheKey] = results.toList() }
         results
     }
 

@@ -4,6 +4,8 @@ import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -341,7 +343,7 @@ fun BlocksScreen(
                             checked = igChecked,
                             enabled = !settingsSaving,
                             onToggle = settingsViewModel::updateInstagramReelsBlocking,
-                            leadingBadge = { InstagramReelsBadge() },
+                            leadingBadge = { Image(painterResource(R.drawable.ic_instagram_reels_logo), contentDescription = null, modifier = Modifier.size(38.dp)) },
                             modifier = Modifier.testTag("blocks_toggle_ig_reels")
                         )
 
@@ -352,7 +354,7 @@ fun BlocksScreen(
                             checked = fbChecked,
                             enabled = !settingsSaving,
                             onToggle = settingsViewModel::updateFacebookReelsBlocking,
-                            leadingBadge = { FacebookReelsBadge() },
+                            leadingBadge = { Image(painterResource(R.drawable.ic_facebook_reels_logo), contentDescription = null, modifier = Modifier.size(38.dp)) },
                             modifier = Modifier.testTag("blocks_toggle_fb_reels")
                         )
                     }
