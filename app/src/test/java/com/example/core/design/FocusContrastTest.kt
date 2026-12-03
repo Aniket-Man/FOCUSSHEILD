@@ -26,11 +26,15 @@ class FocusContrastTest {
     }
 
     @Test
-    fun `hero text clears 4 point 5 even under its strongest white glow`() {
-        val palette = FocusColors.LightPalette
-        listOf(palette.heroGradientStart, palette.heroGradientMid, palette.heroGradientEnd).forEach { stop ->
-            val rendered = Color.White.copy(alpha = 0.1869f).compositeOver(stop)
-            assertTrue(FocusContrast.ratio(palette.heroOnColorMuted, rendered) >= 4.5f)
+    fun `hero text clears 4 point 5 even under its strongest white glow in both themes`() {
+        listOf(FocusColors.LightPalette, FocusColors.DarkPalette).forEach { palette ->
+            listOf(palette.heroGradientStart, palette.heroGradientMid, palette.heroGradientEnd).forEach { stop ->
+                val rendered = Color.White.copy(alpha = 0.1869f).compositeOver(stop)
+                listOf(palette.heroOnColor, palette.heroOnColorMuted).forEach { text ->
+                    assertTrue("${text} on ${rendered} (dark=${palette.isDark})",
+                        FocusContrast.ratio(text, rendered) >= 4.5f)
+                }
+            }
         }
     }
 
