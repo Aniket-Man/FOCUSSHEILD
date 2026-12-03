@@ -16,7 +16,7 @@ import okhttp3.Response
  * ### Where releases come from
  *
  * The source repository stays private; signed APKs and their metadata are published to the public
- * `Aniket-Man/FOCUSSHEILD-releases` repository. Its `releases/latest` endpoint is readable without
+ * `Aniket-Man/FOCUSSHEILD` repository. Its `releases/latest` endpoint is readable without
  * authentication, which is deliberate: this app ships **no** GitHub credential, because a token
  * inside an APK can be extracted and a leaked token is worse than a disabled feature.
  *
@@ -126,7 +126,7 @@ class GitHubReleaseRepository(
          * Owner/repo of the public release feed. The source repository is private, so releases are
          * published here and read unauthenticated. Overridable per build (`UPDATE_REPO_SLUG`).
          */
-        const val DEFAULT_REPO_SLUG = "Aniket-Man/FOCUSSHEILD-releases"
+        const val DEFAULT_REPO_SLUG = "Aniket-Man/FOCUSSHEILD"
 
         private const val API_BASE = "https://api.github.com"
 

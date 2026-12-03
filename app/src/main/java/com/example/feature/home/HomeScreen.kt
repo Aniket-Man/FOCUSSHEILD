@@ -363,6 +363,25 @@ fun HomeScreen(
         )
     }
 
+    // The reference recording uses a calm, immersive focus dashboard as its home surface. Keep
+    // the existing HomeViewModel/session plumbing and navigation callbacks, but render the new
+    // visual shell here so every existing action remains connected.
+    RegainFocusHome(
+        viewModel = viewModel,
+        onStartFocus = {
+            val active = com.example.feature.session.engine.FocusSessionManager.instance.activeSession.value
+            if (active != null && (active.isRunning || active.isPaused)) onNavigateToActiveSession()
+            else showFocusSetupSheet = true
+        },
+        onNavigateToActiveSession = onNavigateToActiveSession,
+        onNavigateToPlanner = onNavigateToPlannerTab,
+        onNavigateToChat = onNavigateToStatsTab,
+        onNavigateToBlocks = onNavigateToBlocksTab,
+        onProfile = onNavigateToProfile,
+        modifier = modifier
+    )
+    return
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -689,7 +708,7 @@ fun HomeScreen(
                 when (tab) {
                     BottomTab.FOCUS -> { /* already on home */ }
                     BottomTab.PLANNER -> onNavigateToPlannerTab()
-                    BottomTab.STATS -> onNavigateToStatsTab()
+                    BottomTab.CHAT -> onNavigateToStatsTab()
                     BottomTab.BLOCKS -> onNavigateToBlocksTab()
                 }
             },

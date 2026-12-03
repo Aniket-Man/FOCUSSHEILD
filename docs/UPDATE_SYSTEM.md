@@ -11,8 +11,8 @@ actually find a release.
 ## 1. Why GitHub Releases
 
 Releases are the distribution channel. The source repository stays private; signed APKs and their
-metadata are published to the public **`Aniket-Man/FOCUSSHEILD-releases`** repository. The updater
-reads `https://api.github.com/repos/Aniket-Man/FOCUSSHEILD-releases/releases/latest`
+metadata are published to the public **`Aniket-Man/FOCUSSHEILD`** repository. The updater
+reads `https://api.github.com/repos/Aniket-Man/FOCUSSHEILD/releases/latest`
 **unauthenticated**, so there is no credential of any kind inside the APK (§1, §15). The repository
 slug is a compile-time constant in `GitHubReleaseRepository`; nothing about the source is
 user-configurable.
@@ -29,7 +29,7 @@ the only channel the app reads by default.
 | Key | Effect |
 | --- | --- |
 | `UPDATE_FEED_URL` | When set, this URL **replaces** the GitHub API call. Any host works — a small backend, a Supabase Edge Function, a static file. |
-| `UPDATE_REPO_SLUG` | `owner/repo` override for forks that publish their own releases. Defaults to `Aniket-Man/FOCUSSHEILD-releases`. |
+| `UPDATE_REPO_SLUG` | `owner/repo` override for forks that publish their own releases. Defaults to `Aniket-Man/FOCUSSHEILD`. |
 
 Both values are compile-time only: nothing about the update source is user-configurable, so a
 malicious app or intent cannot redirect the updater. A malformed feed URL fails loudly at the point
@@ -212,7 +212,7 @@ The first release is `versionCode 1` / `versionName "1.0.0"`; then `2` / `"1.0.1
 2. Build the **signed** release APK. Signing reads `STORE_PASSWORD` / `KEY_PASSWORD` from the
    environment; the keystore itself is untracked and must stay that way.
 3. **If the signed build fails, do not create a release.**
-4. Tag `v<versionName>`, create the GitHub Release **in `Aniket-Man/FOCUSSHEILD-releases`**, and
+4. Tag `v<versionName>`, create the GitHub Release **in `Aniket-Man/FOCUSSHEILD`**, and
    attach the signed APK as an asset whose name ends in `.apk` — the updater ignores every other
    asset (§3). A release created only in the private source repository is invisible to the app.
 5. Release notes go in the release **body**; the app renders them in the update screen (§12).
@@ -221,7 +221,7 @@ For a local publish, with `gh` authenticated against the public repository:
 
 ```bash
 gh release create "v<versionName>" \
-  --repo Aniket-Man/FOCUSSHEILD-releases \
+  --repo Aniket-Man/FOCUSSHEILD \
   --title "FocusShield v<versionName>" \
   --notes-file release-notes.md \
   app-release.apk
