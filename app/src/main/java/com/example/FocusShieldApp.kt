@@ -100,9 +100,9 @@ class FocusShieldApp : Application(), ImageLoaderFactory {
 
     // Release-feed update checker. Constructed from the build's `UPDATE_FEED_URL` /
     // `UPDATE_REPO_SLUG` (see .env.example): a feed URL is the supported way to serve releases while
-    // the GitHub repository is private. No GitHub credential is ever shipped, so a private GitHub
-    // repository reached over the API answers 404 — which the updater maps to "nothing published"
-    // (UpToDate), never to a failure. See UpdateRepository / docs/UPDATE_SYSTEM.md §1.
+    // Releases are read from the public GitHub repository without credentials. No GitHub token is
+    // ever shipped in the APK; an empty release list maps to "nothing published" (UpToDate),
+    // never to a failure. See UpdateRepository / docs/UPDATE_SYSTEM.md §1.
     val updatePreferences by lazy {
         com.example.feature.update.data.UpdatePreferences(this)
     }

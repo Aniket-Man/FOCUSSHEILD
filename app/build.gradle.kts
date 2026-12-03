@@ -25,7 +25,7 @@ fun optionalProperty(key: String): String {
 //   UPDATE_FEED_URL   — a backend/static URL serving the release JSON (GitHub-shaped or normalised).
 //                       When empty, the updater reads the public releases repo unauthenticated; no
 //                       GitHub token may ship inside the APK (see docs/UPDATE_SYSTEM.md §1/§15).
-//   UPDATE_REPO_SLUG  — owner/repo override; defaults to Aniket-Man/FOCUSSHEILD-releases.
+//   UPDATE_REPO_SLUG  — owner/repo override; defaults to Aniket-Man/FOCUSSHEILD.
 val updateFeedUrl = optionalProperty("UPDATE_FEED_URL")
 val updateRepoSlug = optionalProperty("UPDATE_REPO_SLUG")
 val updateFirebaseProjectId = optionalProperty("UPDATE_FIREBASE_PROJECT_ID")
