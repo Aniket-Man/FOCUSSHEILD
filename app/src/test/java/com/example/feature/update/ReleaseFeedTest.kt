@@ -66,7 +66,7 @@ class ReleaseFeedTest {
     @Test
     fun `the default repository is the public releases feed`() {
         assertEquals(
-            "https://api.github.com/repos/Aniket-Man/FOCUSSHEILD-releases/releases/latest",
+            "https://api.github.com/repos/Aniket-Man/FOCUSSHEILD/releases/latest",
             GitHubReleaseRepository().buildUrl()
         )
     }
