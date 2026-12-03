@@ -23,11 +23,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Leaderboard
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Leaderboard
-import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -57,7 +55,7 @@ enum class BottomTab(
 ) {
     FOCUS(R.string.nav_focus, FocusBrandMark, FocusBrandMark),
     PLANNER(R.string.nav_planner, Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarToday),
-    CHAT(R.string.nav_chat, Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline),
+    STATS(R.string.nav_stats, Icons.Rounded.Leaderboard, Icons.Outlined.Leaderboard),
     BLOCKS(R.string.nav_blocks, Icons.Rounded.Block, Icons.Outlined.Block)
 }
 

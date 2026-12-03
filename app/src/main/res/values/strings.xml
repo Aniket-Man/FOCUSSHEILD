@@ -19,7 +19,6 @@
     <string name="nav_focus">Focus</string>
     <string name="nav_planner">Planner</string>
     <string name="nav_stats">Stats</string>
-    <string name="nav_chat">Chat</string>
     <string name="nav_blocks">Blocks</string>
 
     <!-- Focus session card -->

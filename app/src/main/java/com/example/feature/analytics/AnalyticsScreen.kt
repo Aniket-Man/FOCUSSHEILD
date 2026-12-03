@@ -282,7 +282,7 @@ fun AnalyticsScreen(
             }
 
             FocusBottomNavigation(
-                selectedTab = BottomTab.CHAT,
+                selectedTab = BottomTab.STATS,
                 onTabSelected = onTabSelected,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

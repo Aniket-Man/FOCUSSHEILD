@@ -33,7 +33,6 @@ import com.example.feature.blockedapps.BlockedAppsViewModel
 import com.example.feature.blocks.BlocksScreen
 import com.example.feature.channels.StudyChannelsScreen
 import com.example.feature.channels.StudyChannelsViewModel
-import com.example.feature.chat.ChatScreen
 import com.example.feature.history.HistoryViewModel
 import com.example.feature.history.SessionsHistoryScreen
 import com.example.feature.home.HomeScreen
@@ -162,7 +161,7 @@ fun FocusNavGraph(
     val currentBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = currentBackStackEntry?.destination?.route
     val reduceMotion = com.example.core.design.LocalFocusMotion.current.reduceMotion
-    val tabRoutes = setOf(Screen.Home.route, Screen.Planner.route, Screen.Chat.route, Screen.Blocks.route)
+    val tabRoutes = setOf(Screen.Home.route, Screen.Planner.route, Screen.StatsDetail.route, Screen.Blocks.route)
     val isSplashRoute = currentRoute == null || currentRoute == Screen.Splash.route
 
     // Show the interactive Update Push Modal (Available → Inline Downloading → Ready to Install & Restart)
@@ -322,7 +321,7 @@ fun FocusNavGraph(
                 onNavigateToActiveSession = { navController.navigate(Screen.ActiveSession.route) { launchSingleTop = true } },
                 onNavigateToModeSelection = { navController.navigate(Screen.ModeSelection.route) },
                 onNavigateToPlannerTab = { handleBottomTabNavigation(BottomTab.PLANNER, navController) },
-                onNavigateToStatsTab = { handleBottomTabNavigation(BottomTab.CHAT, navController) },
+                onNavigateToStatsTab = { handleBottomTabNavigation(BottomTab.STATS, navController) },
                 onNavigateToBlocksTab = { handleBottomTabNavigation(BottomTab.BLOCKS, navController) },
                 onNavigateToProfile = { navController.navigate(Screen.Profile.route) },
                 onNavigateToStudyChannels = { navController.navigate(Screen.StudyChannels.route) },
@@ -424,11 +423,6 @@ fun FocusNavGraph(
                 },
                 onNavigateToDigitalWellbeing = { navController.navigate(Screen.DigitalWellbeing.route) }
             )
-        }
-
-        // 3b. CHAT TAB (the reference app's Groups surface is a chat/community surface here)
-        composable(Screen.Chat.route) {
-            ChatScreen(onTabSelected = { tab -> handleBottomTabNavigation(tab, navController) })
         }
 
         // 4. BLOCKS TAB
@@ -752,8 +746,8 @@ private fun handleBottomTabNavigation(tab: BottomTab, navController: NavHostCont
                 restoreState = true
             }
         }
-        BottomTab.CHAT -> {
-            navController.navigate(Screen.Chat.route) {
+        BottomTab.STATS -> {
+            navController.navigate(Screen.StatsDetail.route) {
                 popUpTo(Screen.Home.route) {
                     inclusive = false
                     saveState = true
