@@ -1,5 +1,6 @@
 package com.example.feature.update
 
+import android.app.Application
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -30,7 +31,8 @@ import org.robolectric.annotation.Config
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+// This suite supplies its own updater and must not start the production application's I/O.
+@Config(sdk = [34], application = Application::class)
 class UpdateLifecycleTest {
 
     private val context: Context
