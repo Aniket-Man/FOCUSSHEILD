@@ -1,5 +1,6 @@
 package com.example.feature.update
 
+import android.app.Application
 import com.example.feature.update.data.GitHubReleaseRepository
 import com.example.feature.update.data.ReleaseJsonParser
 import com.example.feature.update.data.ReleaseResponseMapper
@@ -28,7 +29,7 @@ import org.robolectric.annotation.Config
  * framework classes while the parser itself stays pure JVM code.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = Application::class)
 class ReleaseFeedTest {
 
     private fun githubPayload(
