@@ -37,7 +37,7 @@ object YouTubeChannelSearchEngine {
         OkHttpClient.Builder()
             .connectTimeout(3, TimeUnit.SECONDS)
             .readTimeout(4, TimeUnit.SECONDS)
-            .callTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -46,20 +46,20 @@ object YouTubeChannelSearchEngine {
     val CURATED_CATALOG: List<YouTubeChannelSearchResult> = listOf(
         // Featured suggestions matching study mode
         YouTubeChannelSearchResult(
-            channelId = "@PW-NEETWallah",
+            channelId = "UCD16eo98AXl-9T61Xd711kQ",
             channelName = "Competition Wallah",
             handle = "@PW-NEETWallah",
-            avatarUrl = "https://yt3.googleusercontent.com/auFETNLdBvWIYtdKgoe5AtcS97jQqOZlNd8ReklmIdMsXKCzVgKYBIIp7cuJlBiAwF06jurshoo=s176-c-k-c0x00ffffff-no-rj",
+            avatarUrl = "https://yt3.googleusercontent.com/eo2gV1DUVrRjox9djpfhgrZqJ6Ox79iM_LBFumVkXCRHdlRCFfVDaDVPQInzxd3_T9YYQS-v=s176-c-k-c0x00ffffff-no-rj",
             subscriberCount = "4.83M subscribers",
             description = "Complete preparation for NEET and Medical Entrance by Physics Wallah faculties.",
             isVerified = true,
             category = "JEE / NEET"
         ),
         YouTubeChannelSearchResult(
-            channelId = "@PW-JEEWallah",
+            channelId = "UCVJU_IChPMOe8RWkdVQjtfQ",
             channelName = "JEE Wallah",
             handle = "@PW-JEEWallah",
-            avatarUrl = "https://yt3.googleusercontent.com/nPzEKKijWN2BbaqxmX2200g5W-sI_H-324r3hYwGvdE5Uv8QkQn2_N-PqXvNqfP4-pQ=s176-c-k-c0x00ffffff-no-rj",
+            avatarUrl = "https://yt3.googleusercontent.com/0n_bqAL5LETcyA30D3s8LaewaF42U5VKzgQmPxRH_s5gRCjH5Labq-zpFG9Y3tkANYI2F-yXkA=s176-c-k-c0x00ffffff-no-rj",
             subscriberCount = "3.36M subscribers",
             description = "Premier IIT JEE Main & Advanced lectures and problem solving.",
             isVerified = true,
@@ -86,7 +86,7 @@ object YouTubeChannelSearchEngine {
             category = "Academics"
         ),
         YouTubeChannelSearchResult(
-            channelId = "@PhysicsWallah",
+            channelId = "UCiGyWN6DEbnj2alu7iapuKQ",
             channelName = "Physics Wallah - Alakh Pandey",
             handle = "@PhysicsWallah",
             avatarUrl = "https://yt3.googleusercontent.com/0yuTL60JmgnwMzixAx9lhwLXlNKHjic3Q2bhiPuOj-b4qtUfoMbORdq0yKGEqix5Zo_DKXww=s176-c-k-c0x00ffffff-no-rj",
@@ -272,10 +272,10 @@ object YouTubeChannelSearchEngine {
 
         // Academics & Universities
         YouTubeChannelSearchResult(
-            channelId = "@KhanAcademy",
+            channelId = "UC4a-Gbdw7vOaccHmFo40b9g",
             channelName = "Khan Academy",
             handle = "@KhanAcademy",
-            avatarUrl = "https://unavatar.io/youtube/@KhanAcademy",
+            avatarUrl = "https://yt3.googleusercontent.com/ytc/AIdro_l3GggKOWViCBpDs9APIsK6MHB2Mu-ECo5dUEU-Vay2gg=s176-c-k-c0x00ffffff-no-rj",
             subscriberCount = "8.3M subscribers",
             description = "Free, world-class education for anyone, anywhere: Math, Science, Humanities, SAT.",
             isVerified = true,
@@ -467,13 +467,47 @@ object YouTubeChannelSearchEngine {
         .lowercase(Locale.ROOT).trim().replace(spaces, " ")
     private fun compact(value: String) = normalized(value).filter { it.isLetterOrDigit() }
 
+    private val physicsWallahFamily = mapOf(
+        "UCiGyWN6DEbnj2alu7iapuKQ" to 550,
+        "UCD16eo98AXl-9T61Xd711kQ" to 540,
+        "UCVJU_IChPMOe8RWkdVQjtfQ" to 530
+    )
+
+    // At most one adjacent swap, substitution, insertion or omission in a longer word.
+    // Avoid fuzzy matches on very short prefixes and never fuzzy-match a channel URL or ID.
+    private fun nearWord(input: String, expected: String): Boolean {
+        if (input == expected) return true
+        if (minOf(input.length, expected.length) < 4 || kotlin.math.abs(input.length - expected.length) > 1)
+            return false
+        val first = input.zip(expected).indexOfFirst { (a, b) -> a != b }
+            .let { if (it < 0) minOf(input.length, expected.length) else it }
+        return when {
+            input.length == expected.length -> input.drop(first + 1) == expected.drop(first + 1) ||
+                (first + 1 < input.length && input[first] == expected[first + 1] &&
+                    input[first + 1] == expected[first] && input.drop(first + 2) == expected.drop(first + 2))
+            input.length > expected.length -> input.drop(first + 1) == expected.drop(first)
+            else -> input.drop(first) == expected.drop(first + 1)
+        }
+    }
+
+    internal fun normalizedNameQuery(query: String): String {
+        val terms = normalized(query).split(" ")
+        return if (terms.size == 2 && nearWord(terms[0], "physics") && nearWord(terms[1], "wallah"))
+            "Physics Wallah"
+        else query.trim()
+    }
+
     private fun score(query: String, result: YouTubeChannelSearchResult): Int {
         val ref = channelPath(query)
         if (ref != null) {
             if (ref.first() == "channel") return if (ref.last() == result.channelId) 600 else 0
             if (ref.first().startsWith("@") && result.handle.equals(ref.first(), true)) return 600
         }
-        val rawTerm = normalized(query).removePrefix("@")
+        val canonicalName = normalizedNameQuery(query)
+        if (canonicalName == "Physics Wallah") {
+            physicsWallahFamily[result.channelId]?.let { return it }
+        }
+        val rawTerm = normalized(canonicalName).removePrefix("@")
         val term = compact(rawTerm)
         if (term.isBlank()) return 0
         val name = normalized(result.channelName)
@@ -486,6 +520,7 @@ object YouTubeChannelSearchEngine {
         val terms = rawTerm.split(" ")
         if (terms.all { it.isNotBlank() && name.contains(it) }) return 260
         if (handle.contains(term)) return 220
+        if (ref == null && terms.all { term -> name.split(" ").any { nearWord(term, it) } }) return 180
         return 0
     }
 
@@ -583,7 +618,7 @@ object YouTubeChannelSearchEngine {
                 emptyList()
             } else {
                 val url = baseUrl().addPathSegment("results")
-                    .addQueryParameter("search_query", trimmed)
+                    .addQueryParameter("search_query", normalizedNameQuery(trimmed))
                     .addQueryParameter("sp", "EgIQAg==").build()
                 fetchHtml(url)?.let(::parseSearchResults).orEmpty()
             }

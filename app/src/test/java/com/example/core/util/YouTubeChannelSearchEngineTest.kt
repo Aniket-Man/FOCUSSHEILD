@@ -22,6 +22,20 @@ class YouTubeChannelSearchEngineTest {
         assertTrue(engine.searchLocalCatalog("neural networks").isEmpty())
     }
 
+    @Test fun phisicsWallahTypoShowsMainChannelThenRelatedOfficialChannelsOffline() {
+        assertEquals("Physics Wallah", engine.normalizedNameQuery("phisics wallah"))
+        assertEquals("Physics Wallah", engine.normalizedNameQuery("phyiscs wallah"))
+        val local = engine.searchLocalCatalog("phisics wallah")
+        assertEquals("UCiGyWN6DEbnj2alu7iapuKQ", local.first().channelId)
+        assertTrue(local.any { it.channelId == "UCD16eo98AXl-9T61Xd711kQ" })
+        assertTrue(local.any { it.channelId == "UCVJU_IChPMOe8RWkdVQjtfQ" })
+        assertEquals("wallah physics coaching", engine.normalizedNameQuery("wallah physics coaching"))
+        val lookalike = YouTubeChannelSearchResult("UC1234567890123456789012", "Physics Wallah", "@Unofficial")
+        val merged = engine.mergeResults("phisics wallah", listOf(lookalike), local)
+        assertEquals(local.take(3), merged.take(3))
+        assertEquals(lookalike, merged.last())
+    }
+
     @Test fun canonicalizesPastedChannelLinksButNotWatchLinksOrNames() {
         assertEquals("@3blue1brown", engine.manualChannelReference("youtube.com/@3blue1brown/videos?si=foo"))
         assertEquals(mathId, engine.manualChannelReference("https://www.youtube.com/channel/$mathId/videos"))

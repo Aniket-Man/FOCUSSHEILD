@@ -29,7 +29,7 @@ jobs:
       - name: Build debug APK
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleDebug assembleDebugAndroidTest --stacktrace
       - name: Set up clean Android 15 emulator
         shell: bash
         run: |
@@ -72,3 +72,8 @@ jobs:
           export APP_PACKAGE
           adb install "$apk"
           python3 scripts/focus-android-onboarding-smoke.py
+          test_apk=$(find app/build/outputs/apk/androidTest/debug -name '*.apk' -type f -print -quit)
+          test -n "$test_apk"
+          adb install "$test_apk"
+          adb shell am instrument -w -r -e class com.example.YouTubeChannelSearchUiTest "$APP_PACKAGE.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/search-ui.txt"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/search-ui.txt"
