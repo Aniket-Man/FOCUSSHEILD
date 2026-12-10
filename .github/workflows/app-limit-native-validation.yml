@@ -46,7 +46,7 @@ jobs:
           set -euo pipefail
           "$ANDROID_HOME/emulator/emulator" -avd focus-audit -no-window -no-audio -no-metrics -no-snapshot -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/focus-emulator.log" 2>&1 &
           emulator=$!
-          trap 'tail -n 80 "$RUNNER_TEMP/focus-emulator.log"; timeout 20 adb logcat -d -s AndroidRuntime FocusAccessibility AppLimitManager System.out || true; kill "$emulator" || true' EXIT
+          trap 'tail -n 80 "$RUNNER_TEMP/focus-emulator.log"; timeout 20 adb logcat -d -s AndroidRuntime FocusAccessibility AppLimitManager AppLimitFloatingOverlay System.out || true; kill "$emulator" || true' EXIT
           until timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | grep -q '^1'; do
             kill -0 "$emulator"
             sleep 3

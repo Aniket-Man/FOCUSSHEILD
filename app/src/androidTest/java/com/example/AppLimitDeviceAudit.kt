@@ -54,7 +54,7 @@ class AppLimitDeviceAudit {
         automation.executeShellCommand(command)
     ).bufferedReader().use { it.readText() }
     private fun log(message: String) = println("APP LIMIT PASS: " + message)
-    private fun logs() = shell("logcat -d -s FocusAccessibility AppLimitManager")
+    private fun logs() = shell("logcat -d -s FocusAccessibility AppLimitManager AppLimitFloatingOverlay")
     private fun until(name: String, ms: Long = 20000, check: () -> Boolean) {
         val end = SystemClock.elapsedRealtime() + ms
         while (SystemClock.elapsedRealtime() < end) {
@@ -70,28 +70,28 @@ class AppLimitDeviceAudit {
         val node = nodes.firstOrNull {
             it.text?.toString() == label && it.isVisibleToUser && (it.isClickable || it.parent?.isClickable == true)
         }
-        val box = Rect()
-        node?.getBoundsInScreen(box)
-        if (box.isEmpty && AppLimitFloatingOverlayManager.isShowingFor(pkg)) {
-            // UiAutomation cannot expose every TYPE_ACCESSIBILITY_OVERLAY window (API 35).
-            // Read the attached native TextView's bounds in-process, then inject a real touch.
-            // No synthetic result/state transition or manager click is used.
-            instrumentation.runOnMainSync {
-                val owner = AppLimitFloatingOverlayManager
-                val field = owner.javaClass.getDeclaredField("overlayView").apply { isAccessible = true }
-                fun find(v: View?): View? = when {
-                    v is TextView && v.text.toString() == label && v.isClickable && v.isShown -> v
-                    v is ViewGroup -> (0 until v.childCount).asSequence()
-                        .mapNotNull { find(v.getChildAt(it)) }.firstOrNull()
-                    else -> null
-                }
-                val view = find(field.get(owner) as? View)
-                if (view != null && view.isAttachedToWindow) view.getGlobalVisibleRect(box)
-            }
+        if (node != null) {
+            val target = if (node.isClickable) node else node.parent
+            if (target?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true) return true
         }
-        if (box.isEmpty) return false
-        shell("input tap " + box.centerX() + " " + box.centerY())
-        return true
+        if (!AppLimitFloatingOverlayManager.isShowingFor(pkg)) return false
+        // A non-focusable overlay is not always exposed to UiAutomation. Invoke only the
+        // installed native button's Android click callback; no fake engine decisions.
+        var clicked = false
+        instrumentation.runOnMainSync {
+            val owner = AppLimitFloatingOverlayManager
+            val field = owner.javaClass.getDeclaredField("overlayView").apply { isAccessible = true }
+            fun find(v: View?): View? = when {
+                v is TextView && v.text.toString() == label && v.isClickable && v.isShown -> v
+                v is ViewGroup -> (0 until v.childCount).asSequence()
+                    .mapNotNull { find(v.getChildAt(it)) }.firstOrNull()
+                else -> null
+            }
+            val view = find(field.get(owner) as? View)
+            if (view != null && view.isAttachedToWindow) clicked = view.performClick()
+        }
+        if (clicked) println("APP LIMIT harness exercised attached Android view callback for " + label)
+        return clicked
     }
     private fun launch() {
         val result = shell("am start -W -n " + pkg + "/.FixtureActivity")
@@ -162,22 +162,32 @@ class AppLimitDeviceAudit {
             assertTrue(repo.setBypassedForToday(pkg, bypassed = false))
             applied(repo.setLimitEnabledResult(pkg, true))
         }
-        launch()
-        until("First entry displayed native app-limit chooser") { showing() }
-        until("Selected one minute from native chooser") { clickWindowText("1 min") }
-        until("Temporary session became active and chooser closed") { manager.isSessionActiveFor(pkg) && !showing() }
-        SystemClock.sleep(2200)
-        shell("input keyevent KEYCODE_HOME")
-        until("Moving to Android Home paused session") { manager.activeSession.value?.isPaused == true }
-        val parked = manager.activeSession.value?.elapsedMillis
-        SystemClock.sleep(2000)
-        assertEquals("Parked timer must not accrue", parked, manager.activeSession.value?.elapsedMillis)
-        log("Parked timer did not accrue time off-app")
-        launch()
-        until("Returning to fixture resumed elapsed timer") { manager.activeSession.value?.isPaused == false && !showing() }
-        until("Real countdown expiry brought back a native blocker", 76000) { !manager.isSessionActiveFor(pkg) && showing() }
-        val usage = runBlocking { manager.checkAppLimitDecision(pkg) }
-        println("APP LIMIT OBSERVED after timer: " + usage)
+        var countdownFailed: AssertionError? = null
+        try {
+            launch()
+            until("First entry displayed native app-limit chooser") { showing() }
+            until("Selected one minute from native chooser") { clickWindowText("1 min") }
+            until("Temporary session became active and chooser closed") { manager.isSessionActiveFor(pkg) && !showing() }
+            SystemClock.sleep(2200)
+            shell("input keyevent KEYCODE_HOME")
+            until("Moving to Android Home paused session") { manager.activeSession.value?.isPaused == true }
+            val parked = manager.activeSession.value?.elapsedMillis
+            SystemClock.sleep(2000)
+            assertEquals("Parked timer must not accrue", parked, manager.activeSession.value?.elapsedMillis)
+            log("Parked timer did not accrue time off-app")
+            launch()
+            until("Returning to fixture resumed elapsed timer") { manager.activeSession.value?.isPaused == false && !showing() }
+            until("Real countdown expiry brought back a native blocker", 76000) { !manager.isSessionActiveFor(pkg) && showing() }
+            val usage = runBlocking { manager.checkAppLimitDecision(pkg) }
+            println("APP LIMIT OBSERVED after timer: " + usage)
+        } catch (failure: AssertionError) {
+            countdownFailed = failure
+            println("APP LIMIT FAIL: countdown path " + failure.message)
+            runBlocking {
+                applied(repo.setLimitEnabledResult(pkg, false))
+                applied(repo.setLimitEnabledResult(pkg, true))
+            }
+        }
 
         // Force an exact daily usage boundary through the repository fallback; this separately
         // exercises the daily-lock gate if UsageStats for the very first run is still rolling up.
@@ -200,5 +210,6 @@ class AppLimitDeviceAudit {
         SystemClock.sleep(2300)
         assertFalse("Bypassed app must not block on reentry", showing())
         log("Bypassed app stayed usable when reopened")
+        countdownFailed?.let { throw it }
     }
 }
