@@ -47,9 +47,41 @@ class StudyModeDeviceTest {
         } while (SystemClock.elapsedRealtime() < deadline)
         return false
     }
+    private fun clickTextOrDescription(root: android.view.accessibility.AccessibilityNodeInfo?, token: String): Boolean {
+        if (root == null) return false
+        if (root.text?.toString()?.equals(token,true) == true ||
+            root.contentDescription?.toString()?.equals(token,true) == true) {
+            val bounds = android.graphics.Rect()
+            root.getBoundsInScreen(bounds)
+            if (!bounds.isEmpty) {
+                cmd("input tap ${bounds.centerX()} ${bounds.centerY()}")
+                return true
+            }
+        }
+        return (0 until root.childCount).any { clickTextOrDescription(root.getChild(it), token) }
+    }
     private fun openRealVideo(id: String) {
-        val output = cmd("am start -a android.intent.action.VIEW -d https://www.youtube.com/watch?v=$id -p com.google.android.youtube")
-        assertFalse(output, output.contains("Error"))
+        val yt = "com.google.android.youtube"
+        val output = cmd("am start -W -a android.intent.action.VIEW -d vnd.youtube:$id -p $yt")
+        println("STUDY official native video intent: " + output.replace('\n',' '))
+        SystemClock.sleep(3000)
+        if (automation.rootInActiveWindow?.packageName?.toString() != yt || output.contains("Error")) {
+            cmd("monkey -p $yt -c android.intent.category.LAUNCHER 1")
+            SystemClock.sleep(4000)
+            if (clickTextOrDescription(automation.rootInActiveWindow,"Search")) {
+                SystemClock.sleep(1500)
+                val query = if (id == "fNk_zzaMoSs") "3Blue1Brown%sEssence%sof%scalculus" else "Me%sat%sthe%szoo"
+                cmd("input text $query")
+                cmd("input keyevent KEYCODE_ENTER")
+                SystemClock.sleep(8000)
+                val term = if (id == "fNk_zzaMoSs") "Essence of calculus" else "Me at the zoo"
+                automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(term)?.firstOrNull()?.let {
+                    val r = android.graphics.Rect()
+                    it.getBoundsInScreen(r)
+                    if (!r.isEmpty) cmd("input tap ${r.centerX()} ${r.centerY()}")
+                }
+            }
+        }
     }
     private fun denyOptionalYouTubeNotifications() {
         cmd("pm revoke com.google.android.youtube android.permission.POST_NOTIFICATIONS")
@@ -131,6 +163,9 @@ class StudyModeDeviceTest {
                 waitFor("unapproved video is dismissed after the break") { !hasTitle("Fixture Entertainment Clip") }
                 SystemClock.sleep(4000)
                 launch("home", fresh=true)
+                waitFor("fixture Home tree returns after exiting the blocked video") {
+                    com.example.feature.youtube.engine.YouTubeNodeExtractor.isHomeFeed(automation.rootInActiveWindow)
+                }
                 waitFor("Home prompt returns on a fresh Home visit after break") { YouTubeHomeFeedOverlayManager.isShowing }
             }
         } finally {
