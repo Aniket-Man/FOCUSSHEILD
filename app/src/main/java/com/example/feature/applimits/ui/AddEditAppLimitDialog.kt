@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.feature.applimits.model.AppLimitEditPolicy
 import com.example.R
 import com.example.core.design.FocusColors
 import com.example.core.design.FocusSpacing
@@ -105,7 +106,8 @@ fun AddEditAppLimitDialog(
     // Keep the edit intent even if the row disappears while this editor is open. Wellbeing can
     // open a fixed app that has no limit yet, so it passes the intent explicitly.
     val requireExisting = rememberSaveable(selectedPackage) {
-        forceRequireExisting ?: (existing != null || fixedApp)
+        AppLimitEditPolicy.requiresExisting(fixedApp, forceRequireExisting,
+            existing != null || selectedApp?.isAlreadyLimited == true)
     }
     var minutesText by rememberSaveable(selectedPackage) { mutableStateOf((existing?.dailyLimitMinutes ?: 45).toString()) }
     var strict by rememberSaveable(selectedPackage) { mutableStateOf(existing?.isStrictOverride ?: false) }

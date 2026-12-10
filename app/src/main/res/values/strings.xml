@@ -68,4 +68,6 @@
     <string name="photo_move_right">Move photo right</string>
     <string name="photo_reset">Reset photo</string>
     <string name="photo_adjust_hint">Pinch to zoom or drag to reposition. You can also use the controls below.</string>
+    <string name="settings_notifications_access">Notification settings</string>
+    <string name="settings_notifications_access_body">Choose whether FocusShield can show timers and reminders.</string>
 </resources>

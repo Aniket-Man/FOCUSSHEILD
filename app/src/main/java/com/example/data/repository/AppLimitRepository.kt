@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.feature.applimits.model.AppLimitEditPolicy
 import com.example.data.local.dao.AppLimitDao
 import com.example.data.local.dao.AppLimitSessionDao
 import com.example.data.local.dao.DailyAppUsageDao
@@ -81,7 +82,7 @@ class AppLimitRepository(
             packageName = packageName,
             appName = appName,
             dailyLimitMinutes = dailyLimitMinutes,
-            isEnabled = isEnabled,
+            isEnabled = AppLimitEditPolicy.savedEnabled(existing?.isEnabled, isEnabled, isStrictOverride),
             isStrictOverride = isStrictOverride,
             showRemindersBeforeLimit = showRemindersBeforeLimit,
             emergencyUsesAllowed = emergencyUsesAllowed,
@@ -92,7 +93,11 @@ class AppLimitRepository(
         )
         AppLimitWriteCompletion.run(
             persist = { appLimitDao.insertOrUpdate(entity) },
-            { writeBypass(packageName, getTodayDateString(), false) },
+            {
+                if (AppLimitEditPolicy.clearsDailyBypass(creating = existing == null, strict = isStrictOverride)) {
+                    writeBypass(packageName, getTodayDateString(), false)
+                }
+            },
             { com.example.feature.applimits.engine.AppLimitManager.instance.onLimitSaved(entity) }
         )
     }

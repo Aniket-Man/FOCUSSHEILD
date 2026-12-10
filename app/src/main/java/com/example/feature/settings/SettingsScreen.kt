@@ -156,6 +156,9 @@ fun SettingsScreen(
                     FocusActionRow(stringResource(R.string.settings_background), { FocusPermissionManager.requestIgnoreBatteryOptimization(context) },
                         value = stringResource(if (state.isBatteryOptimizationIgnored) R.string.settings_background_allowed else R.string.settings_background_restricted),
                         description = stringResource(R.string.settings_background_body), modifier = Modifier.testTag("settings_battery_optimization_row"))
+                    FocusActionRow(stringResource(R.string.settings_notifications_access),
+                        { FocusPermissionManager.openNotificationSettings(context) },
+                        description = stringResource(R.string.settings_notifications_access_body))
                 }
             }
             item {
