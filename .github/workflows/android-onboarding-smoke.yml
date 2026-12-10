@@ -37,7 +37,13 @@ jobs:
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           sdkmanager "emulator" "system-images;android-35;default;x86_64"
-          echo no | avdmanager create avd -n focus-audit -k "system-images;android-35;default;x86_64" --force
+          export ANDROID_USER_HOME="$RUNNER_TEMP/focus-android-home"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'ANDROID_USER_HOME=%s\nANDROID_AVD_HOME=%s\n' "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          printf 'no\n' | avdmanager create avd -n focus-audit -k "system-images;android-35;default;x86_64" --path "$ANDROID_AVD_HOME/focus-audit.avd" --force
+          test -s "$ANDROID_AVD_HOME/focus-audit.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx focus-audit
       - name: Install and exercise onboarding
         timeout-minutes: 8
         shell: bash
@@ -46,7 +52,10 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -avd focus-audit -no-window -no-audio -no-metrics -no-snapshot -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/focus-emulator.log" 2>&1 &
           emulator=$!
           trap 'tail -n 80 "$RUNNER_TEMP/focus-emulator.log"; timeout 20 adb logcat -d -s AndroidRuntime || true; kill "$emulator" || true' EXIT
-          timeout 240 bash -c 'adb wait-for-device; until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 3; done'
+          until timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | grep -q '^1'; do
+            kill -0 "$emulator"
+            sleep 3
+          done
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
           adb shell wm size 540x960
