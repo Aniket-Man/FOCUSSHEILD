@@ -26,6 +26,10 @@ jobs:
         with:
           packages: ''
       - uses: gradle/actions/setup-gradle@v4
+      - name: Build debug APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --stacktrace
       - name: Set up clean Android 15 emulator
         shell: bash
         run: |
@@ -34,19 +38,20 @@ jobs:
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           sdkmanager "emulator" "system-images;android-35;default;x86_64"
           echo no | avdmanager create avd -n focus-audit -k "system-images;android-35;default;x86_64" --force
-      - name: Build, install, and exercise onboarding
+      - name: Install and exercise onboarding
+        timeout-minutes: 8
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x ./gradlew
           "$ANDROID_HOME/emulator/emulator" -avd focus-audit -no-window -no-audio -no-metrics -no-snapshot -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/focus-emulator.log" 2>&1 &
           emulator=$!
-          trap 'adb logcat -d -s AndroidRuntime; kill "$emulator" || true' EXIT
-          ./gradlew assembleDebug --stacktrace
+          trap 'tail -n 80 "$RUNNER_TEMP/focus-emulator.log"; timeout 20 adb logcat -d -s AndroidRuntime || true; kill "$emulator" || true' EXIT
           timeout 240 bash -c 'adb wait-for-device; until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 3; done'
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
-          adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton
+          adb shell wm size 540x960
+          adb shell wm density 200
+          adb shell cmd overlay enable-exclusive --user 0 --category com.android.internal.systemui.navbar.threebutton
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           apk=$(find app/build/outputs/apk/debug -name '*.apk' -type f | head -1)
