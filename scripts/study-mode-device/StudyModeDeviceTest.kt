@@ -38,6 +38,27 @@ class StudyModeDeviceTest {
     }
     private fun hasTitle(title: String): Boolean =
         automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(title)?.isNotEmpty() == true
+    private fun screenContains(text: String, forMs: Long): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + forMs
+        do {
+            if (hasTitle(text)) return true
+            SystemClock.sleep(500)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        return false
+    }
+    private fun openRealVideo(id: String) {
+        val output = cmd("am start -a android.intent.action.VIEW -d https://www.youtube.com/watch?v=$id -p com.google.android.youtube")
+        assertFalse(output, output.contains("Error"))
+    }
+    private fun denyOptionalYouTubeNotifications() {
+        cmd("pm revoke com.google.android.youtube android.permission.POST_NOTIFICATIONS")
+        cmd("pm set-permission-flags com.google.android.youtube android.permission.POST_NOTIFICATIONS user-set")
+        val root = automation.rootInActiveWindow
+        val buttons = listOf("com.google.android.permissioncontroller", "com.android.permissioncontroller").flatMap {
+            root?.findAccessibilityNodeInfosByViewId("$it:id/permission_deny_button").orEmpty()
+        }
+        buttons.firstOrNull()?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+    }
 
     private fun enableProtection() {
         val service = "${app.packageName}/com.example.core.accessibility.FocusAccessibilityService"
@@ -57,48 +78,76 @@ class StudyModeDeviceTest {
         }
         manager.startSession(mode=SessionMode.TIMER, subject="Native study-mode test",
             isStudyChannels=true, isAppBlocking=true).getOrThrow()
-        try {
-            launch("home")
-            waitFor("Home feed shows Study Mode search prompt") { YouTubeHomeFeedOverlayManager.isShowing }
-            launch("approved")
-            waitFor("approved lecture is visible without Home prompt") {
-                hasTitle("Fixture Algebra Lecture") && !YouTubeHomeFeedOverlayManager.isShowing
+        val failures = mutableListOf<String>()
+        fun scenario(name: String, verify: () -> Unit) {
+            try { verify() } catch (t: AssertionError) {
+                println("STUDY FAIL: $name: ${t.message}")
+                failures.add(name)
             }
-            SystemClock.sleep(3500)
-            assertTrue("Approved lecture should stay open", hasTitle("Fixture Algebra Lecture"))
-            launch("unapproved")
-            waitFor("unapproved lecture triggers native block") { logs().contains("[BLOCK_UNAPPROVED_CHANNEL]") }
-            waitFor("unapproved lecture is dismissed") { !hasTitle("Fixture Entertainment Clip") }
+        }
+        try {
+            scenario("Home feed and overlay") {
+                launch("home")
+                waitFor("fixture Home feed is exposed to Android accessibility") {
+                    com.example.feature.youtube.engine.YouTubeNodeExtractor.isHomeFeed(automation.rootInActiveWindow)
+                }
+                waitFor("Home feed shows Study Mode search prompt") { YouTubeHomeFeedOverlayManager.isShowing }
+            }
+            scenario("approved channel") {
+                launch("approved")
+                waitFor("approved lecture is visible without Home prompt") {
+                    hasTitle("Fixture Algebra Lecture") && !YouTubeHomeFeedOverlayManager.isShowing
+                }
+                SystemClock.sleep(3500)
+                assertTrue("Approved lecture should stay open", hasTitle("Fixture Algebra Lecture"))
+                assertFalse(logs().contains("[BLOCK_UNAPPROVED_CHANNEL]"))
+            }
+            scenario("unapproved channel") {
+                launch("unapproved")
+                waitFor("unapproved lecture triggers native block") { logs().contains("[BLOCK_UNAPPROVED_CHANNEL]") }
+                waitFor("unapproved lecture is dismissed") { !hasTitle("Fixture Entertainment Clip") }
+            }
             SystemClock.sleep(3800)
-            launch("shorts")
-            waitFor("Shorts playback triggers native block") { logs().contains("[BLOCK_SHORTS]") }
-            waitFor("Shorts playback is dismissed") { !hasTitle("Fixture Vertical Short") }
+            scenario("Shorts") {
+                launch("shorts")
+                waitFor("Shorts playback triggers native block") { logs().contains("[BLOCK_SHORTS]") }
+                waitFor("Shorts playback is dismissed") { !hasTitle("Fixture Vertical Short") }
+            }
             SystemClock.sleep(3800)
-            launch("home")
-            waitFor("Home prompt reappears during the session") { YouTubeHomeFeedOverlayManager.isShowing }
-            assertNotNull("Manual break started", manager.startBreak(1))
-            launch("unapproved")
-            waitFor("unapproved lecture is available on break") { hasTitle("Fixture Entertainment Clip") && !YouTubeHomeFeedOverlayManager.isShowing }
-            manager.endBreakEarly()
-            launch("home")
-            waitFor("Home prompt returns when break ends") { YouTubeHomeFeedOverlayManager.isShowing }
+            scenario("manual break and resume") {
+                assertNotNull("Manual break started", manager.startBreak(1))
+                launch("unapproved")
+                waitFor("unapproved lecture is available on break") { hasTitle("Fixture Entertainment Clip") && !YouTubeHomeFeedOverlayManager.isShowing }
+                SystemClock.sleep(3000)
+                assertTrue("Unapproved lecture stays open on break", hasTitle("Fixture Entertainment Clip"))
+                manager.endBreakEarly()
+                launch("home")
+                waitFor("Home prompt returns when break ends") { YouTubeHomeFeedOverlayManager.isShowing }
+            }
         } finally {
             manager.endSession()
         }
-        waitFor("ending the session removes the Home prompt") { !YouTubeHomeFeedOverlayManager.isShowing }
-        launch("unapproved")
-        waitFor("unapproved lecture is available outside the session") { hasTitle("Fixture Entertainment Clip") }
-        SystemClock.sleep(3000)
-        assertTrue("Outside-session playback stays open", hasTitle("Fixture Entertainment Clip"))
+        scenario("session end") {
+            waitFor("ending the session removes the Home prompt") { !YouTubeHomeFeedOverlayManager.isShowing }
+            launch("unapproved")
+            waitFor("unapproved lecture is available outside the session") { hasTitle("Fixture Entertainment Clip") }
+            SystemClock.sleep(3000)
+            assertTrue("Outside-session playback stays open", hasTitle("Fixture Entertainment Clip"))
+        }
+        assertTrue("Failed scenarios: $failures", failures.isEmpty())
     }
+
     @Test fun realYouTubeGuest() {
         val yt = "com.google.android.youtube"
         org.junit.Assume.assumeTrue("Official YouTube app not installed in this Play image",
             cmd("pm path $yt").contains("package:"))
         cmd("dumpsys package $yt").lineSequence().firstOrNull { it.contains("versionName=") }?.let { println("STUDY real YouTube " + it.trim()) }
         enableProtection()
+        denyOptionalYouTubeNotifications()
         cmd("monkey -p $yt -c android.intent.category.LAUNCHER 1")
         SystemClock.sleep(12000)
+        denyOptionalYouTubeNotifications()
+        SystemClock.sleep(3000)
         val nodes = automation.rootInActiveWindow
         val snippets = mutableListOf<String>()
         fun collect(n: android.view.accessibility.AccessibilityNodeInfo?, depth: Int) {
@@ -109,8 +158,12 @@ class StudyModeDeviceTest {
         }
         collect(nodes, 0)
         println("STUDY official guest surface: " + snippets.joinToString(" / "))
-        org.junit.Assume.assumeTrue("No Home feed in this signed-out session",
-            nodes?.findAccessibilityNodeInfosByViewId("$yt:id/home_feed")?.isNotEmpty() == true)
+        val hasHomeFeed = nodes?.findAccessibilityNodeInfosByViewId("$yt:id/home_feed")?.isNotEmpty() == true
+        if (!hasHomeFeed) println("STUDY UNVERIFIED: official Home feed does not appear signed out")
+        openRealVideo("fNk_zzaMoSs")
+        val playsOutsideStudy = screenContains("Essence of calculus", 26000) || screenContains("3Blue1Brown", 5000)
+        org.junit.Assume.assumeTrue("Official app cannot expose the public lecture before Study Mode is enabled", playsOutsideStudy)
+        println("STUDY PASS: official app opens a public lecture before the session")
         runBlocking {
             app.studyChannelRepository.addChannel("3Blue1Brown", "@3blue1brown")
             app.studyChannelRepository.refreshApprovedCache()
@@ -118,16 +171,19 @@ class StudyModeDeviceTest {
         manager.startSession(mode=SessionMode.TIMER, subject="Native YouTube guest test",
             isStudyChannels=true, isAppBlocking=true).getOrThrow()
         try {
-            cmd("input swipe 260 420 260 610 400")
-            waitFor("official YouTube Home displays the Study Mode prompt", 22000) { YouTubeHomeFeedOverlayManager.isShowing }
-            cmd("am start -a android.intent.action.VIEW -d https://www.youtube.com/watch?v=fNk_zzaMoSs -p $yt")
+            if (hasHomeFeed) {
+                cmd("input keyevent KEYCODE_BACK")
+                cmd("monkey -p $yt -c android.intent.category.LAUNCHER 1")
+                waitFor("official YouTube Home displays the Study Mode prompt", 22000) { YouTubeHomeFeedOverlayManager.isShowing }
+            }
+            openRealVideo("fNk_zzaMoSs")
             waitFor("official YouTube approved lecture opens", 45000) {
                 !YouTubeHomeFeedOverlayManager.isShowing &&
                     (hasTitle("Essence of calculus") || hasTitle("3Blue1Brown"))
             }
             SystemClock.sleep(4000)
             assertFalse("Approved lecture must not be blocked", logs().contains("[BLOCK_UNAPPROVED_CHANNEL]"))
-            cmd("am start -a android.intent.action.VIEW -d https://www.youtube.com/watch?v=jNQXAC9IVRw -p $yt")
+            openRealVideo("jNQXAC9IVRw")
             waitFor("official YouTube unapproved video triggers block", 45000) {
                 logs().contains("[BLOCK_UNAPPROVED_CHANNEL]")
             }

@@ -13,6 +13,7 @@ public class ScenarioActivity extends Activity {
         String screen = i.getStringExtra("screen");
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
+        body.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         body.setPadding(30,100,30,30);
         switch (screen == null ? "home" : screen) {
             case "shorts":
@@ -37,6 +38,7 @@ public class ScenarioActivity extends Activity {
     private void label(LinearLayout body, String text, String id) {
         TextView node = new TextView(this);
         node.setText(text); node.setId(id(id)); node.setTextSize(22);
+        node.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         body.addView(node, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 72));
     }
 }
