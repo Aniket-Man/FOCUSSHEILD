@@ -32,8 +32,9 @@ class StudyModeDeviceTest {
         fail("$label failed; focus logs: ${logs().takeLast(4500)}")
     }
     private fun logs() = cmd("logcat -d -s FocusAccessibility YouTubeOverlayManager")
-    private fun launch(screen: String) {
-        val result = cmd("am start -W -n com.google.android.youtube/.ScenarioActivity --es screen $screen")
+    private fun launch(screen: String, fresh: Boolean = false) {
+        val option = if (fresh) "-S " else ""
+        val result = cmd("am start ${option}-W -n com.google.android.youtube/.ScenarioActivity --es screen $screen")
         assertFalse(result, result.contains("Error"))
     }
     private fun hasTitle(title: String): Boolean =
@@ -120,9 +121,17 @@ class StudyModeDeviceTest {
                 waitFor("unapproved lecture is available on break") { hasTitle("Fixture Entertainment Clip") && !YouTubeHomeFeedOverlayManager.isShowing }
                 SystemClock.sleep(3000)
                 assertTrue("Unapproved lecture stays open on break", hasTitle("Fixture Entertainment Clip"))
-                manager.endBreakEarly()
-                launch("home")
-                waitFor("Home prompt returns when break ends") { YouTubeHomeFeedOverlayManager.isShowing }
+                assertNotNull("Manual break ended", manager.endBreakEarly())
+                assertNull("Session no longer on break", manager.activeSession.value?.manualBreak)
+                val oldViolations = logs().lineSequence().count { it.contains("violation detected [BLOCK_UNAPPROVED_CHANNEL]") }
+                launch("unapproved", fresh=true)
+                waitFor("return from break restores unapproved-channel blocking") {
+                    logs().lineSequence().count { it.contains("violation detected [BLOCK_UNAPPROVED_CHANNEL]") } > oldViolations
+                }
+                waitFor("unapproved video is dismissed after the break") { !hasTitle("Fixture Entertainment Clip") }
+                SystemClock.sleep(4000)
+                launch("home", fresh=true)
+                waitFor("Home prompt returns on a fresh Home visit after break") { YouTubeHomeFeedOverlayManager.isShowing }
             }
         } finally {
             manager.endSession()
@@ -162,6 +171,11 @@ class StudyModeDeviceTest {
         if (!hasHomeFeed) println("STUDY UNVERIFIED: official Home feed does not appear signed out")
         openRealVideo("fNk_zzaMoSs")
         val playsOutsideStudy = screenContains("Essence of calculus", 26000) || screenContains("3Blue1Brown", 5000)
+        if (!playsOutsideStudy) {
+            snippets.clear()
+            collect(automation.rootInActiveWindow, 0)
+            println("STUDY official app before Study Mode, after public lecture link: " + snippets.joinToString(" / "))
+        }
         org.junit.Assume.assumeTrue("Official app cannot expose the public lecture before Study Mode is enabled", playsOutsideStudy)
         println("STUDY PASS: official app opens a public lecture before the session")
         runBlocking {
