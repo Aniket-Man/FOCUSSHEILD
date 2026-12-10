@@ -220,7 +220,10 @@ fun OnboardingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (usesSharedChrome) Modifier.statusBarsPadding() else Modifier)
+                .then(
+                    if (usesSharedChrome) Modifier.statusBarsPadding().navigationBarsPadding()
+                    else Modifier
+                )
                 .padding(bottom = if (usesSharedChrome) 16.dp else 0.dp)
         ) {
             if (usesSharedChrome) {

@@ -39,8 +39,14 @@ def main():
     n=wait_label("Get Started")
     assert n.get("package")==package
     tap(n)
-    n=wait_label("Skip for now / Continue as Guest","Continue as Guest","Skip for now","Continue Setup","Set Up Permissions")
+    n=wait_label("Skip for now / Continue as Guest")
     assert n.get("package")==package
-    print("Clean launch, optional permission prompt ordering, and onboarding navigation passed.")
+    tap(n)
+    n=wait_label("Set Up Permissions")
+    assert n.get("package")==package
+    tap(n)
+    n=wait_label("Continue without blocking", "Not now")
+    assert n.get("package")==package
+    print("Clean launch, guest path, and Set Up Permissions tap passed.")
 
 if __name__=="__main__":main()
