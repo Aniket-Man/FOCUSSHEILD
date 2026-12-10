@@ -1,6 +1,10 @@
 package com.example
 
 import android.app.UiAutomation
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
 import android.graphics.Rect
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -36,7 +40,13 @@ class AppLimitDeviceAudit {
     private val app get() = instrumentation.targetContext.applicationContext as FocusShieldApp
     private val repo get() = app.appLimitRepository
     private val manager get() = AppLimitManager.instance
-    private val automation by lazy { instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES) }
+    private val automation by lazy {
+        instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES).apply {
+            serviceInfo = serviceInfo.apply {
+                flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            }
+        }
+    }
     private val pkg = "net.focusfixture.timer"
     private val name = "App Limit Fixture"
 
@@ -54,12 +64,31 @@ class AppLimitDeviceAudit {
         fail(name + " timed out; " + logs().takeLast(4000))
     }
     private fun clickWindowText(label: String): Boolean {
-        val node = automation.windows.asSequence().mapNotNull { it.root }
+        val nodes = (listOfNotNull(automation.rootInActiveWindow) +
+            automation.windows.mapNotNull { it.root }).asSequence()
             .flatMap { it.findAccessibilityNodeInfosByText(label).asSequence() }
-            .firstOrNull { it.text?.toString() == label && it.isVisibleToUser && it.isClickable }
-            ?: return false
+        val node = nodes.firstOrNull {
+            it.text?.toString() == label && it.isVisibleToUser && (it.isClickable || it.parent?.isClickable == true)
+        }
         val box = Rect()
-        node.getBoundsInScreen(box)
+        node?.getBoundsInScreen(box)
+        if (box.isEmpty && AppLimitFloatingOverlayManager.isShowingFor(pkg)) {
+            // UiAutomation cannot expose every TYPE_ACCESSIBILITY_OVERLAY window (API 35).
+            // Read the attached native TextView's bounds in-process, then inject a real touch.
+            // No synthetic result/state transition or manager click is used.
+            instrumentation.runOnMainSync {
+                val owner = AppLimitFloatingOverlayManager
+                val field = owner.javaClass.getDeclaredField("overlayView").apply { isAccessible = true }
+                fun find(v: View?): View? = when {
+                    v is TextView && v.text.toString() == label && v.isClickable && v.isShown -> v
+                    v is ViewGroup -> (0 until v.childCount).asSequence()
+                        .mapNotNull { find(v.getChildAt(it)) }.firstOrNull()
+                    else -> null
+                }
+                val view = find(field.get(owner) as? View)
+                if (view != null && view.isAttachedToWindow) view.getGlobalVisibleRect(box)
+            }
+        }
         if (box.isEmpty) return false
         shell("input tap " + box.centerX() + " " + box.centerY())
         return true
