@@ -1,0 +1,70 @@
+name: Official YouTube Study Mode retest
+on:
+  push:
+    branches: ['nunu/official-youtube-study-retest']
+permissions:
+  contents: read
+jobs:
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 19
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: official
+            image: google_apis_playstore
+            method: realYouTubeGuest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build debug APK and instrumentation tests
+        run: |
+          cp scripts/study-mode-device/StudyModeDeviceTest.kt app/src/androidTest/java/com/example/
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+      - name: Create Android 15 device
+        run: |
+          set -eo pipefail
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          image="system-images;android-35;${{ matrix.image }};x86_64"
+          sdkmanager emulator "$image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-audit"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'ANDROID_USER_HOME=%s\nANDROID_AVD_HOME=%s\n' "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          printf 'no\n' | avdmanager create avd -n study-audit -k "$image" --path "$ANDROID_AVD_HOME/study-audit.avd" --force
+          test -s "$ANDROID_AVD_HOME/study-audit.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx study-audit
+      - name: Run Android study-mode scenarios
+        timeout-minutes: 11
+        run: |
+          set -eo pipefail
+          "$ANDROID_HOME/emulator/emulator" -avd study-audit -no-window -no-audio -no-metrics -no-snapshot -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/study-emulator.log" 2>&1 &
+          emulator=$!
+          trap 'tail -n 50 "$RUNNER_TEMP/study-emulator.log"; timeout 15 adb logcat -d -s System.out FocusAccessibility YouTubeOverlayManager AndroidRuntime || true; kill "$emulator" || true' EXIT
+          until timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | grep -q '^1'; do
+            kill -0 "$emulator"
+            sleep 3
+          done
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          if [[ "${{ matrix.case }}" == "fixture" ]]; then
+            bash scripts/study-mode-device/build-fixture.sh "$RUNNER_TEMP/study-fixture"
+            adb install "$RUNNER_TEMP/study-fixture/fixture.apk"
+          fi
+          adb install "$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          adb install "$(find app/build/outputs/apk/androidTest/debug -name '*.apk' -print -quit)"
+          package=com.aistudio.focusshield.krtjfp
+          adb shell am instrument -w -r -e class 'com.example.StudyModeDeviceTest#${{ matrix.method }}' "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/study-result.txt"
+          ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|shortMsg=|Process crashed' "$RUNNER_TEMP/study-result.txt"
+          grep -E 'OK \([01] tests?\)|INSTRUMENTATION_STATUS_CODE: -4' "$RUNNER_TEMP/study-result.txt"
