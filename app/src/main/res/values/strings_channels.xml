@@ -11,8 +11,8 @@
     <string name="channel_suggested_title">Suggested study channels</string>
     <string name="channel_results_title">Results for “%1$s”</string>
     <string name="channel_searching">Searching YouTube channels…</string>
-    <string name="channel_no_results">No online results for “%1$s”. You can still add it manually below.</string>
-    <string name="channel_search_error">Unable to search online. You can still add a channel manually by name, @handle, or URL.</string>
+    <string name="channel_no_results">No matching channels for “%1$s”. Try a channel name, exact @handle, or channel link.</string>
+    <string name="channel_search_error">Unable to search online. You can still add an exact @handle or channel link.</string>
     <string name="channel_repository_error">Unable to open your study channels. Close this sheet and reopen it.</string>
     <string name="channel_add_action">Allow channel</string>
     <string name="channel_block_action">Block channel</string>
@@ -26,7 +26,7 @@
     <string name="channel_add_error">Unable to save this channel. Check whether it is already in this list, then try again.</string>
     <string name="channel_add_manual_allow">Allow “%1$s” manually</string>
     <string name="channel_add_manual_block">Block “%1$s” manually</string>
-    <string name="channel_manual_hint">Works with any channel name, @handle, or YouTube channel URL.</string>
+    <string name="channel_manual_hint">To add a channel without a search result, enter its exact @handle or channel link.</string>
     <string name="channel_remove_action">Remove channel: %1$s</string>
     <string name="channel_remove_title">Remove %1$s?</string>
     <string name="channel_remove_body">This removes the channel from your list. You can add it again later.</string>

@@ -1,19 +1,24 @@
 package com.example.core.util
 
-import android.util.Log
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.Response
+import java.io.IOException
+import java.text.Normalizer
+import java.util.Locale
+import kotlin.coroutines.resume
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
-import java.util.regex.Pattern
 
 data class YouTubeChannelSearchResult(
     val channelId: String,
@@ -28,12 +33,11 @@ data class YouTubeChannelSearchResult(
 )
 
 object YouTubeChannelSearchEngine {
-    private const val TAG = "YouTubeSearchEngine"
-
     private val httpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -42,20 +46,20 @@ object YouTubeChannelSearchEngine {
     val CURATED_CATALOG: List<YouTubeChannelSearchResult> = listOf(
         // Featured suggestions matching study mode
         YouTubeChannelSearchResult(
-            channelId = "@PW-NEETWallah",
+            channelId = "UCD16eo98AXl-9T61Xd711kQ",
             channelName = "Competition Wallah",
             handle = "@PW-NEETWallah",
-            avatarUrl = "https://yt3.googleusercontent.com/auFETNLdBvWIYtdKgoe5AtcS97jQqOZlNd8ReklmIdMsXKCzVgKYBIIp7cuJlBiAwF06jurshoo=s176-c-k-c0x00ffffff-no-rj",
+            avatarUrl = "https://yt3.googleusercontent.com/eo2gV1DUVrRjox9djpfhgrZqJ6Ox79iM_LBFumVkXCRHdlRCFfVDaDVPQInzxd3_T9YYQS-v=s176-c-k-c0x00ffffff-no-rj",
             subscriberCount = "4.83M subscribers",
             description = "Complete preparation for NEET and Medical Entrance by Physics Wallah faculties.",
             isVerified = true,
             category = "JEE / NEET"
         ),
         YouTubeChannelSearchResult(
-            channelId = "@PW-JEEWallah",
+            channelId = "UCVJU_IChPMOe8RWkdVQjtfQ",
             channelName = "JEE Wallah",
             handle = "@PW-JEEWallah",
-            avatarUrl = "https://yt3.googleusercontent.com/nPzEKKijWN2BbaqxmX2200g5W-sI_H-324r3hYwGvdE5Uv8QkQn2_N-PqXvNqfP4-pQ=s176-c-k-c0x00ffffff-no-rj",
+            avatarUrl = "https://yt3.googleusercontent.com/0n_bqAL5LETcyA30D3s8LaewaF42U5VKzgQmPxRH_s5gRCjH5Labq-zpFG9Y3tkANYI2F-yXkA=s176-c-k-c0x00ffffff-no-rj",
             subscriberCount = "3.36M subscribers",
             description = "Premier IIT JEE Main & Advanced lectures and problem solving.",
             isVerified = true,
@@ -82,7 +86,7 @@ object YouTubeChannelSearchEngine {
             category = "Academics"
         ),
         YouTubeChannelSearchResult(
-            channelId = "@PhysicsWallah",
+            channelId = "UCiGyWN6DEbnj2alu7iapuKQ",
             channelName = "Physics Wallah - Alakh Pandey",
             handle = "@PhysicsWallah",
             avatarUrl = "https://yt3.googleusercontent.com/0yuTL60JmgnwMzixAx9lhwLXlNKHjic3Q2bhiPuOj-b4qtUfoMbORdq0yKGEqix5Zo_DKXww=s176-c-k-c0x00ffffff-no-rj",
@@ -112,7 +116,7 @@ object YouTubeChannelSearchEngine {
             category = "JEE / NEET"
         ),
         YouTubeChannelSearchResult(
-            channelId = "@Competishun",
+            channelId = "@MohitTyagi",
             channelName = "Mohit Tyagi (Competishun)",
             handle = "@MohitTyagi",
             avatarUrl = "https://unavatar.io/youtube/@MohitTyagi",
@@ -268,10 +272,10 @@ object YouTubeChannelSearchEngine {
 
         // Academics & Universities
         YouTubeChannelSearchResult(
-            channelId = "@KhanAcademy",
+            channelId = "UC4a-Gbdw7vOaccHmFo40b9g",
             channelName = "Khan Academy",
             handle = "@KhanAcademy",
-            avatarUrl = "https://unavatar.io/youtube/@KhanAcademy",
+            avatarUrl = "https://yt3.googleusercontent.com/ytc/AIdro_l3GggKOWViCBpDs9APIsK6MHB2Mu-ECo5dUEU-Vay2gg=s176-c-k-c0x00ffffff-no-rj",
             subscriberCount = "8.3M subscribers",
             description = "Free, world-class education for anyone, anywhere: Math, Science, Humanities, SAT.",
             isVerified = true,
@@ -415,437 +419,321 @@ object YouTubeChannelSearchEngine {
         )
     )
 
-    private var liveSuggestionsCache: List<YouTubeChannelSearchResult>? = null
-    private val searchCache = object : LinkedHashMap<String, List<YouTubeChannelSearchResult>>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<YouTubeChannelSearchResult>>?): Boolean = size > 32
+    @Volatile private var liveSuggestionsCache: List<YouTubeChannelSearchResult>? = null
+    private data class CacheEntry(val channels: List<YouTubeChannelSearchResult>, val savedAt: Long)
+    private val searchCache = object : LinkedHashMap<String, CacheEntry>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>?) = size > 32
     }
 
-    /**
-     * Fast local search against the curated catalog.
-     */
-    fun searchLocalCatalog(query: String): List<YouTubeChannelSearchResult> {
-        val trimmed = query.trim().lowercase()
-        if (trimmed.isEmpty()) return CURATED_CATALOG
-        val terms = trimmed.split(" ").filter { it.isNotBlank() }
-        return CURATED_CATALOG.filter { channel ->
-            val name = channel.channelName.lowercase()
-            val handle = channel.handle.lowercase()
-            val cat = channel.category.lowercase()
-            val desc = channel.description.lowercase()
-            terms.all { term ->
-                name.contains(term) || handle.contains(term) || cat.contains(term) || desc.contains(term)
-            }
+    private val channelIdPattern = Regex("UC[A-Za-z0-9_-]{22}")
+    private val handlePattern = Regex("@[\\p{L}\\p{M}\\p{N}._·-]{2,40}")
+    private val legacyPattern = Regex("[\\p{L}\\p{M}\\p{N}._-]{1,100}")
+    private val spaces = Regex("\\s+")
+    private val dataAssignment = Regex("""(?:\bvar\s+ytInitialData|window\[["']ytInitialData["']])\s*=\s*""")
+
+    // Path segments are reconstructed on youtube.com; a pasted host never controls the network target.
+    internal fun channelPath(input: String): List<String>? {
+        val value = input.trim()
+        if (handlePattern.matches(value)) return listOf(value)
+        if (channelIdPattern.matches(value)) return listOf("channel", value)
+        val uri = try {
+            java.net.URI(if (value.contains("://")) value else "https://$value")
+        } catch (_: Exception) { return null }
+        if (uri.scheme?.lowercase(Locale.ROOT) !in setOf("https", "http") ||
+            uri.host?.lowercase(Locale.ROOT) !in setOf("youtube.com", "www.youtube.com", "m.youtube.com") ||
+            uri.rawUserInfo != null
+        ) return null
+        val path = uri.path.orEmpty().split('/').filter(String::isNotBlank)
+        val head = path.firstOrNull() ?: return null
+        val id = path.getOrNull(1)
+        return when {
+            handlePattern.matches(head) -> listOf(head)
+            head == "channel" && id != null && channelIdPattern.matches(id) -> listOf(head, id)
+            head in setOf("user", "c") && id != null && legacyPattern.matches(id) -> listOf(head, id)
+            else -> null
         }
     }
 
-    /**
-     * Fetches live channel metadata directly from the internet for the suggested study channels.
-     * Updates live subscribers, logo avatars, and handles.
-     */
-    suspend fun fetchSuggestedChannelsFromInternet(): List<YouTubeChannelSearchResult> = withContext(Dispatchers.IO) {
-        liveSuggestionsCache?.let { return@withContext it }
+    fun manualChannelReference(input: String): String? {
+        val path = channelPath(input) ?: return null
+        return when {
+            path.size == 1 -> path.first()
+            path.first() == "channel" -> path.last()
+            else -> baseUrl().apply { path.forEach { addPathSegment(it) } }.build().toString()
+        }
+    }
 
-        val handlesToFetch = listOf(
-            "@PW-NEETWallah",
-            "@PW-JEEWallah",
-            "@MagnetBrainsEducation",
-            "@ExpHub",
-            "@PhysicsWallah"
+    private fun normalized(value: String) = Normalizer.normalize(value, Normalizer.Form.NFKC)
+        .lowercase(Locale.ROOT).trim().replace(spaces, " ")
+    private fun compact(value: String) = normalized(value).filter { it.isLetterOrDigit() }
+
+    private val physicsWallahFamily = mapOf(
+        "UCiGyWN6DEbnj2alu7iapuKQ" to 550,
+        "UCD16eo98AXl-9T61Xd711kQ" to 540,
+        "UCVJU_IChPMOe8RWkdVQjtfQ" to 530
+    )
+
+    // At most one adjacent swap, substitution, insertion or omission in a longer word.
+    // Avoid fuzzy matches on very short prefixes and never fuzzy-match a channel URL or ID.
+    private fun nearWord(input: String, expected: String): Boolean {
+        if (input == expected) return true
+        if (minOf(input.length, expected.length) < 4 || kotlin.math.abs(input.length - expected.length) > 1)
+            return false
+        val first = input.zip(expected).indexOfFirst { (a, b) -> a != b }
+            .let { if (it < 0) minOf(input.length, expected.length) else it }
+        return when {
+            input.length == expected.length -> input.drop(first + 1) == expected.drop(first + 1) ||
+                (first + 1 < input.length && input[first] == expected[first + 1] &&
+                    input[first + 1] == expected[first] && input.drop(first + 2) == expected.drop(first + 2))
+            input.length > expected.length -> input.drop(first + 1) == expected.drop(first)
+            else -> input.drop(first) == expected.drop(first + 1)
+        }
+    }
+
+    internal fun normalizedNameQuery(query: String): String {
+        val terms = normalized(query).split(" ")
+        return if (terms.size == 2 && nearWord(terms[0], "physics") && nearWord(terms[1], "wallah"))
+            "Physics Wallah"
+        else query.trim()
+    }
+
+    private fun score(query: String, result: YouTubeChannelSearchResult): Int {
+        val ref = channelPath(query)
+        if (ref != null) {
+            if (ref.first() == "channel") return if (ref.last() == result.channelId) 600 else 0
+            if (ref.first().startsWith("@") && result.handle.equals(ref.first(), true)) return 600
+        }
+        val canonicalName = normalizedNameQuery(query)
+        if (canonicalName == "Physics Wallah") {
+            physicsWallahFamily[result.channelId]?.let { return it }
+        }
+        val rawTerm = normalized(canonicalName).removePrefix("@")
+        val term = compact(rawTerm)
+        if (term.isBlank()) return 0
+        val name = normalized(result.channelName)
+        val handle = compact(result.handle)
+        if (rawTerm == name) return 500
+        if (term == handle && handle.isNotEmpty()) return 490
+        if (term == compact(name)) return 480
+        if (name.startsWith("$rawTerm ") || handle.startsWith(term)) return 400
+        if (name.startsWith(rawTerm)) return 350
+        val terms = rawTerm.split(" ")
+        if (terms.all { it.isNotBlank() && name.contains(it) }) return 260
+        if (handle.contains(term)) return 220
+        if (ref == null && terms.all { term -> name.split(" ").any { nearWord(term, it) } }) return 180
+        return 0
+    }
+
+    fun searchLocalCatalog(query: String): List<YouTubeChannelSearchResult> =
+        if (query.isBlank()) CURATED_CATALOG
+        else CURATED_CATALOG.map { it to score(query, it) }
+            .filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }
+
+    private fun cacheKey(query: String): String {
+        val ref = channelPath(query) ?: return "query:" + normalized(query)
+        return if (ref.first() == "channel") ref.joinToString("/")
+            else ref.joinToString("/").lowercase(Locale.ROOT)
+    }
+
+    fun cachedOrLocal(query: String): List<YouTubeChannelSearchResult> =
+        cached(query) ?: searchLocalCatalog(query)
+
+    private fun cached(query: String): List<YouTubeChannelSearchResult>? = synchronized(searchCache) {
+        val key = cacheKey(query)
+        val entry = searchCache[key] ?: return@synchronized null
+        if (System.nanoTime() - entry.savedAt < TimeUnit.MINUTES.toNanos(10)) entry.channels
+        else { searchCache.remove(key); null }
+    }
+
+    internal fun mergeResults(
+        query: String,
+        remote: List<YouTubeChannelSearchResult>,
+        local: List<YouTubeChannelSearchResult>
+    ): List<YouTubeChannelSearchResult> {
+        val ids = mutableSetOf<String>()
+        val handles = mutableSetOf<String>()
+        return (remote + local).filter { item ->
+            val handle = item.handle.lowercase(Locale.ROOT)
+            if (item.channelId in ids || (handle.isNotEmpty() && handle in handles)) false
+            else {
+                ids.add(item.channelId)
+                if (handle.isNotEmpty()) handles.add(handle)
+                true
+            }
+        }.sortedByDescending { score(query, it) }.take(20)
+    }
+
+    suspend fun fetchSuggestedChannelsFromInternet(): List<YouTubeChannelSearchResult> =
+        withContext(Dispatchers.IO) {
+            liveSuggestionsCache?.let { return@withContext it }
+            val base = CURATED_CATALOG.take(5)
+            val pairs = coroutineScope {
+                base.map { item -> async { item to fetchChannelByHandle(item.handle) } }.awaitAll()
+            }
+            val suggestions = pairs.map { (local, live) -> live?.copy(category = local.category) ?: local }
+            if (pairs.all { it.second != null }) liveSuggestionsCache = suggestions
+            suggestions
+        }
+
+    suspend fun fetchChannelByHandle(handle: String): YouTubeChannelSearchResult? =
+        channelPath(if (handle.startsWith("@")) handle else "@$handle")?.let { fetchChannelPage(it) }
+
+    private suspend fun fetchChannelPage(ref: List<String>): YouTubeChannelSearchResult? {
+        val url = baseUrl().apply { ref.forEach { addPathSegment(it) } }.build()
+        val html = fetchHtml(url) ?: return null
+        return parseChannelPage(html, ref)
+    }
+
+    internal fun parseChannelPage(html: String, ref: List<String>): YouTubeChannelSearchResult? {
+        val root = parseInitialData(html) ?: return null
+        val metadata = root.optJSONObject("metadata")?.optJSONObject("channelMetadataRenderer") ?: return null
+        val id = metadata.optString("externalId").takeIf(channelIdPattern::matches) ?: return null
+        if (ref.first() == "channel" && ref.getOrNull(1) != id) return null
+        val title = metadata.optString("title").trim().takeIf { it.isNotBlank() } ?: return null
+        val handle = metadata.optString("vanityChannelUrl").let(::channelPath)
+            ?.firstOrNull()?.takeIf(handlePattern::matches).orEmpty()
+        // Do not attach an unconfirmed handle to a redirected or malformed channel page.
+        if (ref.first().startsWith("@") && handle.isNotEmpty() && !ref.first().equals(handle, true)) return null
+        return YouTubeChannelSearchResult(
+            channelId = id, channelName = title, handle = handle,
+            avatarUrl = avatar(metadata.optJSONObject("avatar")),
+            description = metadata.optString("description").take(260),
+            category = "YouTube Search"
         )
-
-        val fetchedList = coroutineScope { handlesToFetch.map { handle -> async {
-            try {
-                fetchChannelByHandle(handle) ?: CURATED_CATALOG.find { it.handle.equals(handle, ignoreCase = true) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Error fetching suggested channel $handle: ${e.message}")
-                CURATED_CATALOG.find { it.handle.equals(handle, ignoreCase = true) }
-            }
-        } }.awaitAll().filterNotNull() }
-
-        if (fetchedList.isNotEmpty()) {
-            liveSuggestionsCache = fetchedList
-            return@withContext fetchedList
-        }
-        CURATED_CATALOG.take(5)
     }
 
-    /**
-     * Fetches real channel information directly from YouTube by handle (e.g., @PW-NEETWallah).
-     */
-    suspend fun fetchChannelByHandle(handle: String): YouTubeChannelSearchResult? = withContext(Dispatchers.IO) {
-        try {
-            val cleanHandle = if (handle.startsWith("@")) handle else "@$handle"
-            val url = "https://www.youtube.com/$cleanHandle"
-
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
-                .header("Accept-Language", "en-US,en;q=0.9")
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .build()
-
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) return@withContext null
-            val html = response.body?.string() ?: return@withContext null
-
-            val jsonString = extractJsonFromHtml(html) ?: return@withContext null
-            val root = JSONObject(jsonString)
-
-            val headerObj = root.optJSONObject("header")
-            val pageHeaderViewModel = headerObj?.optJSONObject("pageHeaderRenderer")
-                ?.optJSONObject("content")
-                ?.optJSONObject("pageHeaderViewModel")
-
-            if (pageHeaderViewModel != null) {
-                val title = pageHeaderViewModel.optJSONObject("title")
-                    ?.optJSONObject("dynamicTextViewModel")
-                    ?.optJSONObject("text")
-                    ?.optString("content") ?: cleanHandle.removePrefix("@")
-
-                val avatarSources = pageHeaderViewModel.optJSONObject("image")
-                    ?.optJSONObject("decoratedAvatarViewModel")
-                    ?.optJSONObject("avatar")
-                    ?.optJSONObject("avatarViewModel")
-                    ?.optJSONObject("image")
-                    ?.optJSONArray("sources")
-
-                var avatarUrl = ""
-                if (avatarSources != null && avatarSources.length() > 0) {
-                    avatarUrl = avatarSources.optJSONObject(avatarSources.length() - 1)?.optString("url") ?: ""
-                }
-                if (avatarUrl.startsWith("//")) avatarUrl = "https:$avatarUrl"
-
-                val metadataRows = pageHeaderViewModel.optJSONObject("metadata")
-                    ?.optJSONObject("contentMetadataViewModel")
-                    ?.optJSONArray("metadataRows")
-
-                var subsText = ""
-                if (metadataRows != null) {
-                    for (r in 0 until metadataRows.length()) {
-                        val parts = metadataRows.optJSONObject(r)?.optJSONArray("metadataParts") ?: continue
-                        for (p in 0 until parts.length()) {
-                            val txt = parts.optJSONObject(p)?.optJSONObject("text")?.optString("content") ?: ""
-                            if (txt.contains("subscriber", ignoreCase = true)) {
-                                subsText = txt
-                                break
-                            }
-                        }
-                        if (subsText.isNotBlank()) break
-                    }
-                }
-
-                return@withContext YouTubeChannelSearchResult(
-                    channelId = cleanHandle,
-                    channelName = title,
-                    handle = cleanHandle,
-                    avatarUrl = avatarUrl,
-                    subscriberCount = if (subsText.isNotBlank()) subsText else "Study Channel",
-                    description = "Verified study channel on YouTube",
-                    isVerified = true,
-                    category = "JEE / NEET"
-                )
-            }
-
-            // Fallback for c4TabbedHeaderRenderer
-            val c4 = headerObj?.optJSONObject("c4TabbedHeaderRenderer")
-            if (c4 != null) {
-                val title = c4.optString("title").ifBlank { cleanHandle.removePrefix("@") }
-                val thumbs = c4.optJSONObject("avatar")?.optJSONArray("thumbnails")
-                var avatarUrl = ""
-                if (thumbs != null && thumbs.length() > 0) {
-                    avatarUrl = thumbs.optJSONObject(thumbs.length() - 1)?.optString("url") ?: ""
-                }
-                if (avatarUrl.startsWith("//")) avatarUrl = "https:$avatarUrl"
-                val subText = c4.optJSONObject("subscriberCountText")?.optString("simpleText") ?: ""
-
-                return@withContext YouTubeChannelSearchResult(
-                    channelId = cleanHandle,
-                    channelName = title,
-                    handle = cleanHandle,
-                    avatarUrl = avatarUrl,
-                    subscriberCount = subText.ifBlank { "Study Channel" },
-                    description = "Verified study channel on YouTube",
-                    isVerified = true,
-                    category = "Educational"
-                )
-            }
-
-            null
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Error fetching channel by handle $handle: ${e.message}")
-            null
-        }
-    }
-
-    /**
-     * Live search for YouTube channels by query.
-     * Uses public YouTube search filter with fallback to curated library and query normalization.
-     */
-    suspend fun searchChannels(query: String, categoryFilter: String = "All"): List<YouTubeChannelSearchResult> = withContext(Dispatchers.IO) {
-        val trimmed = query.trim()
-        val cacheKey = "${trimmed.lowercase()}|${categoryFilter.lowercase()}"
-        synchronized(searchCache) { searchCache[cacheKey] }?.let { return@withContext it }
-
-        // 1. If query is empty, return curated catalog filtered by category
-        if (trimmed.isEmpty()) {
-            return@withContext if (categoryFilter == "All") {
-                CURATED_CATALOG
+    suspend fun searchChannels(query: String, categoryFilter: String = "All"): List<YouTubeChannelSearchResult> =
+        withContext(Dispatchers.IO) {
+            val trimmed = query.trim()
+            fun entriesForCategory(items: List<YouTubeChannelSearchResult>) =
+                if (categoryFilter.equals("All", ignoreCase = true)) items
+                else items.filter { it.category.equals(categoryFilter, ignoreCase = true) }
+            if (trimmed.length < 2) return@withContext entriesForCategory(searchLocalCatalog(trimmed))
+            cached(trimmed)?.let { return@withContext entriesForCategory(it) }
+            val ref = channelPath(trimmed)
+            val remote = if (ref != null) {
+                listOfNotNull(fetchChannelPage(ref))
+            } else if (trimmed.contains("://") || trimmed.contains("youtube.com/", ignoreCase = true)) {
+                // An unsupported pasted URL is not a channel name or a verified match.
+                emptyList()
             } else {
-                CURATED_CATALOG.filter { it.category.equals(categoryFilter, ignoreCase = true) }
+                val url = baseUrl().addPathSegment("results")
+                    .addQueryParameter("search_query", normalizedNameQuery(trimmed))
+                    .addQueryParameter("sp", "EgIQAg==").build()
+                fetchHtml(url)?.let(::parseSearchResults).orEmpty()
             }
+            val merged = mergeResults(trimmed, remote, searchLocalCatalog(trimmed))
+            if (remote.isNotEmpty()) synchronized(searchCache) {
+                searchCache[cacheKey(trimmed)] = CacheEntry(merged, System.nanoTime())
+            }
+            entriesForCategory(merged)
         }
 
-        val results = mutableListOf<YouTubeChannelSearchResult>()
-        val seenIds = mutableSetOf<String>()
+    private fun baseUrl() = HttpUrl.Builder().scheme("https").host("www.youtube.com")
 
-        // 2. If query looks like a handle, try direct fetch first
-        if (trimmed.startsWith("@") || trimmed.contains("youtube.com/@")) {
-            val directHandle = if (trimmed.contains("youtube.com/@")) {
-                "@" + trimmed.substringAfter("youtube.com/@").substringBefore("/")
-            } else {
-                trimmed
-            }
-            try {
-                val directResult = fetchChannelByHandle(directHandle)
-                if (directResult != null) {
-                    results.add(directResult)
-                    seenIds.add(directResult.handle.lowercase())
-                    seenIds.add(directResult.channelId.lowercase())
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Direct handle fetch failed: ${e.message}")
-            }
-        }
-
-        // 3. Perform live network YouTube Channel search (Direct In-App without API key)
-        try {
-            val liveNetworkResults = fetchYouTubeChannelsFromWeb(trimmed)
-            for (res in liveNetworkResults) {
-                val key = res.handle.ifBlank { res.channelId }.lowercase()
-                if (seenIds.add(key)) {
-                    results.add(res)
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Live search web query encountered error: ${e.message}")
-        }
-
-        // 4. Match against curated catalog for query keywords
-        val localMatches = searchLocalCatalog(trimmed)
-        for (match in localMatches) {
-            val key = match.handle.ifBlank { match.channelId }.lowercase()
-            if (seenIds.add(key)) {
-                results.add(match)
-            }
-        }
-
-        // 5. Always provide an instant custom-add item if not already found
-        val isExactHandle = trimmed.startsWith("@") || trimmed.startsWith("UC")
-        val cleanHandle = if (trimmed.startsWith("@")) trimmed else "@${trimmed.replace(" ", "")}"
-        val hasExactHandleMatch = results.any { it.handle.equals(cleanHandle, ignoreCase = true) }
-
-        if (!hasExactHandleMatch && trimmed.length >= 2) {
-            val customItem = YouTubeChannelSearchResult(
-                channelId = cleanHandle,
-                channelName = if (isExactHandle) trimmed.removePrefix("@") else trimmed,
-                handle = cleanHandle,
-                avatarUrl = "",
-                subscriberCount = "Custom Study Channel",
-                description = "Custom whitelisted YouTube channel: $cleanHandle",
-                isVerified = false,
-                category = "Custom"
-            )
-            // Put custom channel item at end of search results
-            results.add(customItem)
-        }
-
-        // Filter by category if specific category is selected
-        if (categoryFilter != "All") {
-            val categoryFiltered = results.filter {
-                it.category.equals(categoryFilter, ignoreCase = true) || it.category == "Custom"
-            }
-            if (categoryFiltered.isNotEmpty()) {
-                synchronized(searchCache) { searchCache[cacheKey] = categoryFiltered }
-                return@withContext categoryFiltered
-            }
-        }
-
-        synchronized(searchCache) { searchCache[cacheKey] = results.toList() }
-        results
-    }
-
-    /**
-     * Queries YouTube's public search endpoint filtered to channels (sp=EgIQAg%3D%3D)
-     * and extracts channelRenderer metadata from ytInitialData.
-     */
-    private fun fetchYouTubeChannelsFromWeb(query: String): List<YouTubeChannelSearchResult> {
-        val encodedQuery = URLEncoder.encode(query, "UTF-8")
-        // sp=EgIQAg%253D%253D filters search exclusively to Type: Channel
-        val url = "https://www.youtube.com/results?search_query=$encodedQuery&sp=EgIQAg%253D%253D"
-
+    private suspend fun fetchHtml(url: HttpUrl): String? = suspendCancellableCoroutine { reply ->
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
             .header("Accept-Language", "en-US,en;q=0.9")
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept", "text/html,application/xhtml+xml")
             .build()
-
-        val response = httpClient.newCall(request).execute()
-        if (!response.isSuccessful) {
-            return emptyList()
-        }
-
-        val html = response.body?.string() ?: return emptyList()
-        return parseYtInitialDataForChannels(html)
+        val call = httpClient.newCall(request)
+        reply.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { reply.resume(null) }
+            override fun onResponse(call: Call, response: Response) {
+                val html = try { response.use { if (it.isSuccessful) it.body?.string() else null } }
+                    catch (_: IOException) { null }
+                reply.resume(html)
+            }
+        })
     }
 
-    /**
-     * Extracts and parses the ytInitialData JSON structure embedded in YouTube HTML response.
-     */
-    private fun parseYtInitialDataForChannels(html: String): List<YouTubeChannelSearchResult> {
+    private fun text(node: JSONObject?): String =
+        node?.optString("simpleText").orEmpty().ifBlank {
+            val runs = node?.optJSONArray("runs")
+            (0 until (runs?.length() ?: 0)).joinToString("") { runs?.optJSONObject(it)?.optString("text").orEmpty() }
+        }.trim()
+
+    private fun avatar(node: JSONObject?): String {
+        val thumbs = node?.optJSONArray("thumbnails") ?: return ""
+        val url = thumbs.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()
+        return if (url.startsWith("//")) "https:$url" else url
+    }
+
+    internal fun parseSearchResults(html: String): List<YouTubeChannelSearchResult> {
+        val root = parseInitialData(html)?.optJSONObject("contents") ?: return emptyList()
+        val queue = ArrayDeque<Any>()
+        queue.addLast(root)
         val results = mutableListOf<YouTubeChannelSearchResult>()
-
-        try {
-            // Locate ytInitialData in the HTML script tag
-            val jsonString = extractJsonFromHtml(html) ?: return emptyList()
-            val root = JSONObject(jsonString)
-
-            // Traverse YouTube contents hierarchy
-            val contents = root.optJSONObject("contents")
-                ?.optJSONObject("twoColumnSearchResultsRenderer")
-                ?.optJSONObject("primaryContents")
-                ?.optJSONObject("sectionListRenderer")
-                ?.optJSONArray("contents") ?: return emptyList()
-
-            for (i in 0 until contents.length()) {
-                val section = contents.optJSONObject(i)?.optJSONObject("itemSectionRenderer") ?: continue
-                val items = section.optJSONArray("contents") ?: continue
-
-                for (j in 0 until items.length()) {
-                    val item = items.optJSONObject(j) ?: continue
-                    val channelRenderer = item.optJSONObject("channelRenderer") ?: continue
-
-                    val channelId = channelRenderer.optString("channelId")
-                    if (channelId.isBlank()) continue
-
-                    // Channel Name
-                    val titleObj = channelRenderer.optJSONObject("title")
-                    val title = titleObj?.optString("simpleText")
-                        ?: titleObj?.optJSONArray("runs")?.optJSONObject(0)?.optString("text")
-                        ?: "Channel"
-
-                    // Handle & subscriber count
-                    val sub1 = channelRenderer.optJSONObject("subscriberCountText")?.optString("simpleText") ?: ""
-                    val sub2 = channelRenderer.optJSONObject("videoCountText")?.optString("simpleText") ?: ""
-                    val sub2Acc = channelRenderer.optJSONObject("videoCountText")
-                        ?.optJSONObject("accessibility")
-                        ?.optJSONObject("accessibilityData")
-                        ?.optString("label") ?: ""
-
-                    val navUrl = channelRenderer.optJSONObject("navigationEndpoint")
-                        ?.optJSONObject("commandMetadata")
-                        ?.optJSONObject("webCommandMetadata")
-                        ?.optString("url") ?: ""
-
-                    val handle = when {
-                        sub1.startsWith("@") -> sub1
-                        navUrl.contains("/@") -> "@" + navUrl.substringAfter("/@").substringBefore("/")
-                        navUrl.startsWith("/channel/") -> "@" + title.replace(" ", "")
-                        else -> "@" + title.replace(" ", "")
+        var visited = 0
+        while (queue.isNotEmpty() && visited++ < 3000 && results.size < 20) {
+            when (val item = queue.removeFirst()) {
+                is JSONObject -> {
+                    val renderer = item.optJSONObject("channelRenderer")
+                    if (renderer != null) {
+                        parseSearchChannel(renderer)?.let { results.add(it) }
+                    } else item.keys().forEach { name ->
+                        val child = item.opt(name)
+                        if (child is JSONObject || child is JSONArray) queue.addLast(child)
                     }
-
-                    val subscriberCount = when {
-                        sub2.contains("subscriber", ignoreCase = true) -> sub2
-                        sub2Acc.contains("subscriber", ignoreCase = true) -> sub2Acc
-                        sub1.contains("subscriber", ignoreCase = true) -> sub1
-                        sub2.isNotBlank() -> sub2
-                        else -> ""
-                    }
-
-                    // Avatar Thumbnail (choose the highest quality available)
-                    val thumbnails = channelRenderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
-                    var avatarUrl = ""
-                    if (thumbnails != null && thumbnails.length() > 0) {
-                        val lastThumb = thumbnails.optJSONObject(thumbnails.length() - 1)?.optString("url") ?: ""
-                        avatarUrl = if (lastThumb.startsWith("//")) "https:$lastThumb" else lastThumb
-                    }
-
-                    // Description snippet
-                    val descRuns = channelRenderer.optJSONObject("descriptionSnippet")?.optJSONArray("runs")
-                    val descBuilder = StringBuilder()
-                    if (descRuns != null) {
-                        for (k in 0 until descRuns.length()) {
-                            descBuilder.append(descRuns.optJSONObject(k)?.optString("text") ?: "")
-                        }
-                    }
-
-                    // Verified badge check
-                    var isVerified = false
-                    val badges = channelRenderer.optJSONArray("ownerBadges")
-                    if (badges != null) {
-                        for (k in 0 until badges.length()) {
-                            val badgeStyle = badges.optJSONObject(k)
-                                ?.optJSONObject("metadataBadgeRenderer")
-                                ?.optString("style")
-                            if (badgeStyle?.contains("VERIFIED") == true) {
-                                isVerified = true
-                                break
-                            }
-                        }
-                    }
-
-                    results.add(
-                        YouTubeChannelSearchResult(
-                            channelId = handle.ifBlank { channelId },
-                            channelName = title,
-                            handle = handle,
-                            avatarUrl = avatarUrl,
-                            subscriberCount = subscriberCount,
-                            description = descBuilder.toString().trim(),
-                            isVerified = isVerified,
-                            category = "YouTube Search"
-                        )
-                    )
-
-                    if (results.size >= 20) break
                 }
-                if (results.size >= 20) break
+                is JSONArray -> for (i in 0 until item.length()) {
+                    val child = item.opt(i)
+                    if (child is JSONObject || child is JSONArray) queue.addLast(child)
+                }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed parsing ytInitialData: ${e.message}")
         }
-
-        return results
+        return results.distinctBy { it.channelId }
     }
 
-    private fun extractJsonFromHtml(html: String): String? {
-        val marker1 = "var ytInitialData = "
-        val marker2 = "window[\"ytInitialData\"] = "
-        var startIdx = html.indexOf(marker1)
-        if (startIdx != -1) {
-            startIdx += marker1.length
-        } else {
-            startIdx = html.indexOf(marker2)
-            if (startIdx != -1) {
-                startIdx += marker2.length
+    private fun parseSearchChannel(item: JSONObject): YouTubeChannelSearchResult? {
+        val id = item.optString("channelId").takeIf(channelIdPattern::matches) ?: return null
+        val title = text(item.optJSONObject("title")).takeIf { it.isNotBlank() } ?: return null
+        val endpoint = item.optJSONObject("navigationEndpoint")
+        val rawPath = endpoint?.optJSONObject("browseEndpoint")?.optString("canonicalBaseUrl").orEmpty()
+            .ifBlank { endpoint?.optJSONObject("commandMetadata")?.optJSONObject("webCommandMetadata")?.optString("url").orEmpty() }
+        val parsedPath = channelPath(if (rawPath.startsWith("/")) "https://www.youtube.com$rawPath" else rawPath)
+        val subscriberText = text(item.optJSONObject("subscriberCountText"))
+        val handle = parsedPath?.firstOrNull()?.takeIf(handlePattern::matches)
+            ?: subscriberText.takeIf(handlePattern::matches).orEmpty()
+        val count = listOf(subscriberText, text(item.optJSONObject("videoCountText")))
+            .firstOrNull { it.contains("subscriber", ignoreCase = true) }.orEmpty()
+        val badges = item.optJSONArray("ownerBadges")
+        val verified = (0 until (badges?.length() ?: 0)).any {
+            badges?.optJSONObject(it)?.optJSONObject("metadataBadgeRenderer")?.optString("style")
+                ?.startsWith("BADGE_STYLE_TYPE_VERIFIED") == true
+        }
+        return YouTubeChannelSearchResult(
+            channelId = id, channelName = title, handle = handle,
+            avatarUrl = avatar(item.optJSONObject("thumbnail")), subscriberCount = count,
+            description = text(item.optJSONObject("descriptionSnippet")),
+            isVerified = verified, category = "YouTube Search"
+        )
+    }
+
+    private fun parseInitialData(html: String): JSONObject? {
+        val match = dataAssignment.find(html) ?: return null
+        val start = match.range.last + 1
+        if (html.getOrNull(start) != '{') return null
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        for (i in start until html.length) {
+            val ch = html[i]
+            if (quoted) {
+                if (escaped) escaped = false
+                else if (ch == '\\') escaped = true
+                else if (ch == '"') quoted = false
+            } else when (ch) {
+                '"' -> quoted = true
+                '{' -> depth++
+                '}' -> if (--depth == 0) {
+                    return try { JSONObject(html.substring(start, i + 1)) } catch (_: Exception) { null }
+                }
             }
         }
-        if (startIdx == -1) return null
-
-        var endIdx = html.indexOf(";</script>", startIdx)
-        if (endIdx == -1) {
-            endIdx = html.indexOf("</script>", startIdx)
-        }
-        if (endIdx == -1 || endIdx <= startIdx) return null
-
-        return html.substring(startIdx, endIdx).trim()
+        return null
     }
 }

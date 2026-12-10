@@ -19,11 +19,14 @@ import com.example.feature.youtube.engine.YouTubeBlockDecision
 import com.example.feature.youtube.engine.YouTubeBlockVerdict
 import com.example.feature.youtube.engine.YouTubeContentBlockEngine
 import com.example.feature.youtube.engine.YouTubeNodeExtractor
+import com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -61,6 +64,7 @@ class FocusAccessibilityService : AccessibilityService() {
             "com.google.android.youtube:id/up_button"
         )
 
+        private const val YOUTUBE_BACK_SETTLE_MS = 2500L
         private val YOUTUBE_POST_CLICK_SWEEP_DELAYS = longArrayOf(400L, 950L, 1700L, 2600L)
     }
 
@@ -173,7 +177,7 @@ class FocusAccessibilityService : AccessibilityService() {
         serviceScope.launch {
             com.example.feature.session.engine.FocusSessionManager.instance.sessionState.collectLatest { state ->
                 if (state != com.example.feature.session.domain.SessionState.RUNNING) {
-                    com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
+                    YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
                     YouTubeContentBlockEngine.reset()
                     homeFeedPopupDismissed = false
                     // The session a segment belongs to is over, so close it before `activeSession` is
@@ -181,6 +185,27 @@ class FocusAccessibilityService : AccessibilityService() {
                     dwellTracker()?.flush("session ended")
                 }
             }
+        }
+
+        // A manual break does not change sessionState and a stationary YouTube Home screen
+        // may produce no accessibility events when a break starts or ends.
+        serviceScope.launch {
+            com.example.feature.session.engine.FocusSessionManager.instance.activeSession
+                .map { session ->
+                    session?.takeIf {
+                        (it.isRunning || it.isPaused) && it.isStudyChannelsEnabled && !it.isBreakActive
+                    }?.id
+                }
+                .distinctUntilChanged()
+                .collectLatest { activeStudySession ->
+                    homeFeedPopupDismissed = false
+                    if (activeStudySession != null) {
+                        scheduleYouTubeHomeRecheck()
+                    } else {
+                        mainThreadHandler.removeCallbacksAndMessages(youtubeHomeRecheckToken)
+                        YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
+                    }
+                }
         }
     }
 
@@ -201,6 +226,7 @@ class FocusAccessibilityService : AccessibilityService() {
     private var lastBlockedYouTubeVideoKey: String? = null
     private val mainThreadHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val youtubePostClickSweepToken = Any()
+    private val youtubeHomeRecheckToken = Any()
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
@@ -259,6 +285,12 @@ class FocusAccessibilityService : AccessibilityService() {
             if (lastForegroundPackage != null &&
                 YouTubeDetectionRules.isYouTubePackage(lastForegroundPackage)
             ) {
+                val active = activeYouTubeRoot()
+                if (active != null) {
+                    @Suppress("DEPRECATION")
+                    active.recycle()
+                    return
+                }
                 YouTubeContentBlockEngine.reset()
                 dwellTracker()?.flush("left YouTube")
             }
@@ -268,7 +300,7 @@ class FocusAccessibilityService : AccessibilityService() {
                 dwellTracker()?.flushBrowser("left Browser")
             }
             lastForegroundPackage = rawPackageName
-            com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
+            YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
             homeFeedPopupDismissed = false
             // Keep the app-limit engine's foreground model honest, but only when FocusShield is
             // genuinely the active window. Our floating blocker is a non-focusable accessibility
@@ -323,8 +355,8 @@ class FocusAccessibilityService : AccessibilityService() {
                         com.example.feature.applimits.ui.AppLimitFloatingOverlayManager.isShowingFor(rawPackageName)
             if (appLimitBlockerVisible) {
                 if (YouTubeDetectionRules.isYouTubePackage(rawPackageName)) {
-                    com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
-                    homeFeedPopupDismissed = true
+                    YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
+                    // A competing app-limit screen is not a user dismissal of the Home prompt.
                 }
                 evaluateAppLimitGate(rawPackageName, eventType, now, YouTubeDetectionRules.isYouTubePackage(rawPackageName))
                 return
@@ -606,7 +638,8 @@ class FocusAccessibilityService : AccessibilityService() {
             if (isYouTubePkg && blockerManager != null && protectionState != null) {
                 // If recently redirected back from a blocked channel/short, allow a 2.5-second grace period
                 // so the YouTube UI can land on the previous screen without re-triggering blocks
-                if (youtubeBackNavigationPending || (now - lastYouTubeBlockTimestamp) < 2500L) {
+                if (youtubeBackNavigationPending || (now - lastYouTubeBlockTimestamp) < YOUTUBE_BACK_SETTLE_MS) {
+                    scheduleYouTubeHomeRecheck()
                     evaluateAppLimitGate(rawPackageName, eventType, now, isYouTubePkg)
                     return
                 }
@@ -617,13 +650,13 @@ class FocusAccessibilityService : AccessibilityService() {
 
                 if (isSessionRunningOrPaused && isBreakActiveNow) {
                     // During an active Manual or Pomodoro break, do not block YouTube or bill study time
-                    com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
+                    YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
                     homeFeedPopupDismissed = false
                     lastBlockedYouTubeVideoKey = null
                     dwellTracker()?.flush("break active")
                 } else if (isSessionRunningOrPaused && !protectionState.isYouTubeStudyModeEnabled) {
                     // YouTube Study Mode disabled for this session: apply standard whole-app block if YouTube is in blockedPackages
-                    com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
+                    YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
                     homeFeedPopupDismissed = false
                     lastBlockedYouTubeVideoKey = null
                     dwellTracker()?.flush("study mode disabled")
@@ -693,7 +726,7 @@ class FocusAccessibilityService : AccessibilityService() {
                                 ?: "Approved Channel"
                             val videoTitle = com.example.feature.youtube.detector.YouTubePlaybackSandbox.sandboxedVideoTitle
 
-                            com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
+                            YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
                             homeFeedPopupDismissed = false
                             lastBlockedYouTubeVideoKey = null
 
@@ -735,17 +768,9 @@ class FocusAccessibilityService : AccessibilityService() {
                             // show the over-the-display Study Mode popup (feed stays visible behind it).
                             // Do not re-show if the user already dismissed it for this Home visit
                             // to avoid Home -> Popup -> Home loops.
-                            if (!homeFeedPopupDismissed) {
-                                com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.showHomeFeedStudyModePopup(
-                                    context = this,
-                                    onSearchClick = {
-                                        mainThreadHandler.postDelayed({ navigateToYouTubeSearch() }, 250L)
-                                    },
-                                    onDismiss = { homeFeedPopupDismissed = true }
-                                )
-                            }
+                            showYouTubeHomePrompt()
                         } else {
-                            com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
+                            YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
                             homeFeedPopupDismissed = false
                         }
 
@@ -827,13 +852,13 @@ class FocusAccessibilityService : AccessibilityService() {
                     } catch (_: Exception) {}
                 } else {
                     // Session no longer active while YouTube is open: remove any lingering Study Mode popup
-                    com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
+                    YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
                     homeFeedPopupDismissed = false
                     lastBlockedYouTubeVideoKey = null
                     dwellTracker()?.flush("session not running")
                 }
             } else {
-                com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
+                YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
                 homeFeedPopupDismissed = false
                 if (blockerManager != null &&
                     (isWindowStateChange || isTrackedPackageSwitch ||
@@ -1323,6 +1348,7 @@ class FocusAccessibilityService : AccessibilityService() {
             return false
         }
         lastYouTubeBlockTimestamp = now
+        scheduleYouTubeHomeRecheck()
 
         YouTubeContentBlockEngine.reset()
         val backSuccess = performGlobalAction(GLOBAL_ACTION_BACK)
@@ -1355,6 +1381,7 @@ class FocusAccessibilityService : AccessibilityService() {
         }
         val wasInFullScreen = YouTubeNodeExtractor.isFullScreenVideoPlayback(rootNode)
         lastYouTubeBlockTimestamp = now
+        scheduleYouTubeHomeRecheck()
         lastBlockedYouTubeVideoKey = videoKey
         youtubeBackNavigationPending = true
 
@@ -1367,22 +1394,17 @@ class FocusAccessibilityService : AccessibilityService() {
         // Step 2: Step back from the watch screen (if in full screen, first BACK exits full screen,
         // and a follow-up BACK exits the portrait watch page)
         mainThreadHandler.postDelayed({
-            try {
-                performGlobalAction(GLOBAL_ACTION_BACK)
-            } catch (_: Exception) {}
+            if (!backFromVerifiedYouTubeWatchPage()) {
+                youtubeBackNavigationPending = false
+                return@postDelayed
+            }
             if (wasInFullScreen) {
                 mainThreadHandler.postDelayed({
-                    try {
-                        val midRoot = try { rootInActiveWindow } catch (_: Exception) { null }
-                        if (YouTubeNodeExtractor.detectWatchPage(midRoot)) {
-                            performGlobalAction(GLOBAL_ACTION_BACK)
-                        }
-                    } catch (_: Exception) {}
+                    backFromVerifiedYouTubeWatchPage()
                     mainThreadHandler.postDelayed({
                         youtubeBackNavigationPending = false
                         try {
-                            val afterBackRoot = try { rootInActiveWindow } catch (_: Exception) { null }
-                            YouTubeNodeExtractor.dismissMiniplayerIfPresent(afterBackRoot)
+                            dismissYouTubeMiniplayerAfterBack()
                         } catch (_: Exception) {}
                     }, 350L)
                 }, 280L)
@@ -1390,13 +1412,36 @@ class FocusAccessibilityService : AccessibilityService() {
                 mainThreadHandler.postDelayed({
                     youtubeBackNavigationPending = false
                     try {
-                        val afterBackRoot = try { rootInActiveWindow } catch (_: Exception) { null }
-                        YouTubeNodeExtractor.dismissMiniplayerIfPresent(afterBackRoot)
+                        dismissYouTubeMiniplayerAfterBack()
                     } catch (_: Exception) {}
                 }, 350L)
             }
         }, 160L)
         return true
+    }
+
+    private fun backFromVerifiedYouTubeWatchPage(): Boolean {
+        if (!isYouTubeStudyEnforcing()) return false
+        val root = activeYouTubeRoot() ?: return false
+        return try {
+            YouTubeNodeExtractor.detectWatchPage(root) && performGlobalAction(GLOBAL_ACTION_BACK)
+        } catch (_: Exception) {
+            false
+        } finally {
+            @Suppress("DEPRECATION")
+            root.recycle()
+        }
+    }
+
+    private fun dismissYouTubeMiniplayerAfterBack() {
+        if (!isYouTubeStudyEnforcing()) return
+        val root = activeYouTubeRoot() ?: return
+        try {
+            YouTubeNodeExtractor.dismissMiniplayerIfPresent(root)
+        } finally {
+            @Suppress("DEPRECATION")
+            root.recycle()
+        }
     }
 
     private fun collapseYouTubePlayerOrBack(rootNode: android.view.accessibility.AccessibilityNodeInfo?) {
@@ -1526,8 +1571,67 @@ class FocusAccessibilityService : AccessibilityService() {
      * search bar / search icon through the accessibility node tree. Used by the Study Mode
      * Home feed popup to move the user from passive feed browsing to intentional search.
      */
+    private fun activeYouTubeRoot(): android.view.accessibility.AccessibilityNodeInfo? {
+        val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return null
+        if (YouTubeDetectionRules.isYouTubePackage(root.packageName?.toString())) return root
+        @Suppress("DEPRECATION")
+        root.recycle()
+        return null
+    }
+
+    private fun isYouTubeStudyEnforcing(): Boolean {
+        val now = System.currentTimeMillis()
+        val protection = try { FocusBlockerManager.instance.getCurrentProtectionState(now) }
+            catch (_: Exception) { return false }
+        return protection.isYouTubeStudyModeEnabled &&
+            (protection.sessionState == com.example.feature.session.domain.SessionState.RUNNING ||
+                protection.sessionState == com.example.feature.session.domain.SessionState.PAUSED) &&
+            !(protection.isBreakActive && now < protection.breakEndsAt)
+    }
+
+    private fun showYouTubeHomePrompt() {
+        if (homeFeedPopupDismissed) return
+        YouTubeHomeFeedOverlayManager.showHomeFeedStudyModePopup(
+            context = this,
+            onSearchClick = { mainThreadHandler.postDelayed({ navigateToYouTubeSearch() }, 250L) },
+            onDismiss = { homeFeedPopupDismissed = true }
+        )
+    }
+
+    private fun scheduleYouTubeHomeRecheck() {
+        val delay = (YOUTUBE_BACK_SETTLE_MS - (System.currentTimeMillis() - lastYouTubeBlockTimestamp))
+            .coerceIn(0L, YOUTUBE_BACK_SETTLE_MS) + 150L
+        mainThreadHandler.removeCallbacksAndMessages(youtubeHomeRecheckToken)
+        androidx.core.os.HandlerCompat.postDelayed(
+            mainThreadHandler, { recheckYouTubeHome() }, youtubeHomeRecheckToken, delay
+        )
+    }
+
+    private fun recheckYouTubeHome() {
+        if (!isServiceRunning || youtubeBackNavigationPending || homeFeedPopupDismissed ||
+            YouTubeHomeFeedOverlayManager.isShowing || !isYouTubeStudyEnforcing()
+        ) return
+        val root = activeYouTubeRoot() ?: return
+        try {
+            val pkg = root.packageName?.toString() ?: return
+            if (com.example.feature.applimits.ui.AppLimitOverlayActivity.isVisibleFor(pkg) ||
+                com.example.feature.applimits.ui.AppLimitFloatingOverlayManager.isShowingFor(pkg)
+            ) return
+            // A Home navigation event can land during the back cooldown. Re-read only the
+            // visible Home surface afterward; never issue another Back or show over a video.
+            if (YouTubeNodeExtractor.isHomeFeed(root) &&
+                !YouTubeNodeExtractor.detectWatchPage(root) &&
+                !YouTubeNodeExtractor.detectShorts(root, null)
+            ) showYouTubeHomePrompt()
+        } finally {
+            @Suppress("DEPRECATION")
+            root.recycle()
+        }
+    }
+
     private fun navigateToYouTubeSearch() {
-        val rootNode = try { rootInActiveWindow } catch (e: Exception) { null } ?: return
+        if (!isYouTubeStudyEnforcing()) return
+        val rootNode = activeYouTubeRoot() ?: return
         val queue = ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
         queue.add(rootNode)
         var visited = 0
@@ -1682,7 +1786,7 @@ class FocusAccessibilityService : AccessibilityService() {
         // Close any open watch-time segment: the service is what observes YouTube, so nothing will
         // ever report the end of this one once it is gone.
         dwellTracker()?.flush("service unbound")
-        com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
+        YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
         com.example.feature.applimits.ui.AppLimitFloatingOverlayManager.hideOverlay()
         Log.d(tag, "FocusAccessibilityService unbound.")
         return super.onUnbind(intent)
@@ -1698,15 +1802,16 @@ class FocusAccessibilityService : AccessibilityService() {
         com.example.core.tracking.PhoneUnlockTracker.unregister(this)
         com.example.core.tracking.ScreenStateTracker.unregister(this)
         dwellTracker()?.flush("service destroyed")
-        com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
+        YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
         com.example.feature.applimits.ui.AppLimitFloatingOverlayManager.hideOverlay()
         super.onDestroy()
         Log.d(tag, "FocusAccessibilityService destroyed.")
     }
 
     override fun onInterrupt() {
+        mainThreadHandler.removeCallbacksAndMessages(youtubeHomeRecheckToken)
         mainThreadHandler.removeCallbacksAndMessages(youtubePostClickSweepToken)
-        com.example.feature.youtube.overlay.YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
+        YouTubeHomeFeedOverlayManager.hideHomeFeedPopup()
         Log.d(tag, "FocusAccessibilityService interrupted.")
     }
 }
