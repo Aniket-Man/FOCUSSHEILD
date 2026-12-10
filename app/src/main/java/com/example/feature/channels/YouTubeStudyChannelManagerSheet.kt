@@ -314,8 +314,10 @@ fun YouTubeStudyChannelContent(
     }
 
     // Fetch live metadata (subscribers, logo, handle) directly from the internet on sheet open
-    LaunchedEffect(Unit) {
+    LaunchedEffect(searchQuery.isBlank()) {
+        if (searchQuery.isNotBlank()) return@LaunchedEffect
         try {
+            delay(700) // Don't compete with the first keystrokes for the network.
             val live = YouTubeChannelSearchEngine.fetchSuggestedChannelsFromInternet()
             if (live.isNotEmpty()) suggestedChannels = live
         } catch (cancelled: CancellationException) {
@@ -328,21 +330,16 @@ fun YouTubeStudyChannelContent(
 
     LaunchedEffect(searchQuery) {
         val trimmed = searchQuery.trim()
-        if (trimmed.isEmpty()) {
-            isSearching = false
-            searchResults = emptyList()
-            return@LaunchedEffect
-        }
+        searchResults = if (trimmed.isEmpty()) emptyList()
+            else YouTubeChannelSearchEngine.cachedOrLocal(trimmed)
+        isSearching = trimmed.length >= 2
+        if (!isSearching) return@LaunchedEffect
 
-        isSearching = true
-        searchResults = YouTubeChannelSearchEngine.searchLocalCatalog(trimmed)
         try {
-            // Debounce for live network search
-            delay(300)
-            val networkResults = YouTubeChannelSearchEngine.searchChannels(trimmed, "All")
-            if (networkResults.isNotEmpty()) {
-                searchResults = networkResults
-            }
+            // Show local/cached matches immediately, then fetch only the settled query.
+            delay(220)
+            val results = YouTubeChannelSearchEngine.searchChannels(trimmed, "All")
+            if (searchQuery.trim() == trimmed) searchResults = results
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -540,9 +537,8 @@ fun YouTubeStudyChannelContent(
 
                     items(suggestedChannels, key = { "suggested_" + it.channelId + "_" + it.handle }) { channelResult ->
                         val isAlreadyInList = existingChannels.any {
-                            it.channelId.equals(channelResult.handle, ignoreCase = true) ||
-                                it.channelId.equals(channelResult.channelId, ignoreCase = true) ||
-                                it.channelName.equals(channelResult.channelName, ignoreCase = true)
+                            (channelResult.handle.isNotEmpty() && it.channelId.equals(channelResult.handle, ignoreCase = true)) ||
+                                it.channelId == channelResult.channelId
                         }
                         val handleOrId = channelResult.handle.ifBlank { channelResult.channelId }
                         val addKey = "true_${handleOrId.ifBlank { channelResult.channelName }}"
@@ -565,11 +561,12 @@ fun YouTubeStudyChannelContent(
                     }
                 }
             } else {
-                // Quick manual entry card so user can always add/block any channel name, @handle, or URL immediately
+                // A manual add is an explicit handle/channel link, never a guessed handle from a search term.
                 item(key = "manual_add_card") {
                     val entered = searchQuery.trim()
                     val displayName = deriveManualDisplayName(entered)
-                    val manualKey = "${isAllowMode}_$entered"
+                    val manualRef = YouTubeChannelSearchEngine.manualChannelReference(entered)
+                    val manualKey = "${isAllowMode}_$manualRef"
                     Surface(
                         color = FocusColors.OverlaySurface,
                         shape = RoundedCornerShape(16.dp),
@@ -593,16 +590,16 @@ fun YouTubeStudyChannelContent(
                             )
                             Button(
                                 onClick = {
-                                    if (entered.isNotBlank()) {
+                                    if (manualRef != null) {
                                         saveChannel(
                                             name = displayName,
-                                            handle = entered,
+                                            handle = manualRef,
                                             approve = isAllowMode,
                                             clearSearch = true
                                         )
                                     }
                                 },
-                                enabled = entered.isNotBlank() && manualKey !in addingChannels,
+                                enabled = manualRef != null && manualKey !in addingChannels,
                                 shape = FocusShapes.pill,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (isAllowMode) FocusColors.Primary else FocusColors.BlockedText,
@@ -684,9 +681,8 @@ fun YouTubeStudyChannelContent(
                 } else {
                     items(searchResults, key = { "search_" + it.channelId + "_" + it.handle }) { channelResult ->
                         val isAlreadyInList = existingChannels.any {
-                            it.channelId.equals(channelResult.handle, ignoreCase = true) ||
-                                it.channelId.equals(channelResult.channelId, ignoreCase = true) ||
-                                it.channelName.equals(channelResult.channelName, ignoreCase = true)
+                            (channelResult.handle.isNotEmpty() && it.channelId.equals(channelResult.handle, ignoreCase = true)) ||
+                                it.channelId == channelResult.channelId
                         }
                         val handleOrId = channelResult.handle.ifBlank { channelResult.channelId }
                         val addKey = "${isAllowMode}_${handleOrId.ifBlank { channelResult.channelName }}"
