@@ -204,6 +204,9 @@ class StudyModeDeviceTest {
         println("STUDY official guest surface: " + snippets.joinToString(" / "))
         val hasHomeFeed = nodes?.findAccessibilityNodeInfosByViewId("$yt:id/home_feed")?.isNotEmpty() == true
         if (!hasHomeFeed) println("STUDY UNVERIFIED: official Home feed does not appear signed out")
+        openRealVideo("jNQXAC9IVRw")
+        val unapprovedVisibleOutside = screenContains("Me at the zoo", 33000)
+        println("STUDY official unapproved title visible before session: $unapprovedVisibleOutside")
         openRealVideo("fNk_zzaMoSs")
         val playsOutsideStudy = screenContains("Essence of calculus", 26000) || screenContains("3Blue1Brown", 5000)
         if (!playsOutsideStudy) {
@@ -233,9 +236,20 @@ class StudyModeDeviceTest {
             SystemClock.sleep(4000)
             assertFalse("Approved lecture must not be blocked", logs().contains("[BLOCK_UNAPPROVED_CHANNEL]"))
             openRealVideo("jNQXAC9IVRw")
-            waitFor("official YouTube unapproved video triggers block", 45000) {
-                logs().contains("[BLOCK_UNAPPROVED_CHANNEL]")
+            var unapprovedVisibleDuring = false
+            val deadline = SystemClock.elapsedRealtime() + 35000
+            while (SystemClock.elapsedRealtime() < deadline && !logs().contains("violation detected [BLOCK_UNAPPROVED_CHANNEL]")) {
+                if (hasTitle("Me at the zoo")) unapprovedVisibleDuring = true
+                SystemClock.sleep(500)
             }
+            val denied = logs().contains("violation detected [BLOCK_UNAPPROVED_CHANNEL]")
+            snippets.clear()
+            collect(automation.rootInActiveWindow, 0)
+            println("STUDY official post-switch surface: " + snippets.joinToString(" / "))
+            println("STUDY official unapproved: before=$unapprovedVisibleOutside during=$unapprovedVisibleDuring blocked=$denied visibleAtEnd=${hasTitle("Me at the zoo")}")
+            org.junit.Assume.assumeTrue("Unapproved control video never loaded and no block verdict was observed", denied || (unapprovedVisibleOutside && unapprovedVisibleDuring))
+            assertTrue("Unapproved video loaded during Study Mode but wasn't blocked", denied)
+            waitFor("official YouTube unapproved video is dismissed") { !hasTitle("Me at the zoo") }
         } finally {
             manager.endSession()
         }
