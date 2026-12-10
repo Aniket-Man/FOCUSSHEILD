@@ -76,6 +76,12 @@ class StudyModeDeviceTest {
             SystemClock.sleep(3800)
             launch("home")
             waitFor("Home prompt reappears during the session") { YouTubeHomeFeedOverlayManager.isShowing }
+            assertNotNull("Manual break started", manager.startBreak(1))
+            launch("unapproved")
+            waitFor("unapproved lecture is available on break") { hasTitle("Fixture Entertainment Clip") && !YouTubeHomeFeedOverlayManager.isShowing }
+            manager.endBreakEarly()
+            launch("home")
+            waitFor("Home prompt returns when break ends") { YouTubeHomeFeedOverlayManager.isShowing }
         } finally {
             manager.endSession()
         }
