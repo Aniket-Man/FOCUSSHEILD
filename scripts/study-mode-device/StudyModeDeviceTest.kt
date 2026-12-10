@@ -243,6 +243,27 @@ class StudyModeDeviceTest {
         denyOptionalYouTubeNotifications()
         enableProtection()
 
+
+        // Use the official Play Store update only, without touching any account on the emulator.
+        launchLiveVideo("WUvTyaaNkzM", fresh=true)
+        if (waitCondition(7000) { hasTitle("Update your app") }) {
+            println("LIVE bundled YouTube requests a required update")
+            if (clickTextOrDescription(automation.rootInActiveWindow, "UPDATE")) {
+                SystemClock.sleep(3500)
+                dumpSurface()
+                val root = automation.rootInActiveWindow
+                if (root?.packageName?.toString() == "com.android.vending" &&
+                    clickTextOrDescription(root, "Update")
+                ) {
+                    waitCondition(50000) { hasTitle("Open") }
+                }
+                println("LIVE version after Play Store attempt " + cmd("dumpsys package $yt").lineSequence().firstOrNull { it.contains("versionName=") }?.trim())
+            }
+            cmd("am force-stop $yt")
+            cmd("monkey -p $yt -c android.intent.category.LAUNCHER 1")
+            SystemClock.sleep(6000)
+        }
+
         val approved = "WUvTyaaNkzM"
         val approvedTitle = "The essence of calculus"
         val unapproved = "jNQXAC9IVRw"

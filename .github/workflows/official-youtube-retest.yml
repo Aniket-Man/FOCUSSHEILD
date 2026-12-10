@@ -12,7 +12,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - case: official
+          - case: official-api35
+            api: 35
+            image: google_apis_playstore
+            method: realYouTubeGuest
+          - case: official-api36
+            api: 36
             image: google_apis_playstore
             method: realYouTubeGuest
     steps:
@@ -30,11 +35,11 @@ jobs:
           cp scripts/study-mode-device/StudyModeDeviceTest.kt app/src/androidTest/java/com/example/
           chmod +x gradlew
           ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
-      - name: Create Android 15 device
+      - name: Create Google Play Android device
         run: |
           set -eo pipefail
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          image="system-images;android-35;${{ matrix.image }};x86_64"
+          image="system-images;android-${{ matrix.api }};${{ matrix.image }};x86_64"
           sdkmanager emulator "$image"
           export ANDROID_USER_HOME="$RUNNER_TEMP/android-audit"
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
