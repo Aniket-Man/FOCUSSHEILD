@@ -126,6 +126,17 @@ class StudyModeDeviceTest {
                 }
                 waitFor("Home feed shows Study Mode search prompt") { YouTubeHomeFeedOverlayManager.isShowing }
             }
+            scenario("stationary Home break transition") {
+                // The YouTube activity remains on exactly the same Home screen throughout.
+                assertNotNull("Start break while YouTube Home is visible", manager.startBreak(1))
+                waitFor("Home prompt hides without a YouTube tap when a break starts") {
+                    !YouTubeHomeFeedOverlayManager.isShowing
+                }
+                assertNotNull("End break while YouTube Home is visible", manager.endBreakEarly())
+                waitFor("Home prompt restores without reopening or tapping YouTube after a break") {
+                    YouTubeHomeFeedOverlayManager.isShowing
+                }
+            }
             scenario("approved channel") {
                 launch("approved")
                 waitFor("approved lecture is visible without Home prompt") {
